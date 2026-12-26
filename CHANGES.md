@@ -2,6 +2,17 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.0 (26 December 2026)
+
+- The phone tells you when omp is done, asks something or stopped with an error, also while the app is closed. Switch it on in Settings, Notifications. It needs the app itself anew, so Android asks you to install it.
+- Press a notification to go to its session. Short commands can be approved once or denied right in it.
+- The phone stays quiet while you are using omp desk on the computer.
+- On the computer, notifications follow the switches in the settings, open their session when pressed, and also come for sessions you are not looking at.
+- "Finished" now shows for every reply. It was missing after normal messages.
+- The phone window on the computer lists your phones, each with "Forget". Every phone has a key of its own now, so forgetting one leaves the others connected.
+- The phone window also has the newest Android app as a code, a link and a download.
+- Minimising the window on the start screen no longer closes the app.
+
 ## 0.5.0 (26 December 2026)
 
 - On the computer the chat is a little wider and its text a little smaller, and replies now fill the width you choose.

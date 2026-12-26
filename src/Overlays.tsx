@@ -278,7 +278,7 @@ function Phone() {
 				<Show when={info().on}>
 					<section class="phones" aria-live="polite">
 						<h3>Connected now</h3>
-						<For each={info().phones} fallback={<small>No phone. One shows up here while it has omp open.</small>}>
+						<For each={info().phones.filter((p: any) => p.on)} fallback={<small>No phone. One shows up here while it has omp open.</small>}>
 							{(p: any) => <div><Icon name="smartphone" /><span>{p.name}<small>{p.app ? 'omp app' : 'Browser'}, since {new Date(p.since).toLocaleTimeString([], { timeStyle: 'short' })}</small></span></div>}
 						</For>
 					</section>

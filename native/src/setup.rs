@@ -18,7 +18,7 @@ pub enum Step {
     Gone,
 }
 const NAMES: [&str; 4] = ["App", "omp", "Model", "Phone"];
-const APK: &str = "https://github.com/windro-exe/omp-desk/releases/latest/download/omp-desk.apk";
+pub const APK: &str = "https://github.com/windro-exe/omp-desk/releases/latest/download/omp-desk.apk";
 
 pub struct Setup {
     pub step: Step,
@@ -488,7 +488,7 @@ impl Setup {
         let (_, r) = ui.allocate_space(vec2(w, 176.0));
         let side = Rect::from_min_size(pos2(r.center().x - 220.0f32.min(w / 2.0), r.min.y), Vec2::splat(176.0));
         pages::qr(ui.painter(), side, if self.code == 0 { &self.apk } else { link });
-        let phone = info["phones"][0]["name"].as_str();
+        let phone = info["phones"].as_array().into_iter().flatten().find(|p| p["on"] == true).and_then(|p| p["name"].as_str());
         let says = match (self.code, phone) {
             (_, Some(p)) => format!("{p} is connected."),
             (0, _) => "Scan it with your phone’s camera and install the app. Android asks whether you trust it.".into(),

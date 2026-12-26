@@ -7,6 +7,7 @@ import { Link, type Endpoint, type LinkState } from './link'
 import { prefs, setPref } from './prefs'
 import { setUserThemes } from './theme'
 import { copyText } from './ui'
+import { onWatch, watcher, watching } from './watch'
 
 export type Tab = { id: string; cwd: string; path: string | null; service?: boolean; ready: boolean; busy: boolean; title: string | null; asks: any[]; chrome: any[] }
 export type Session = { path: string; id: string; cwd: string; title: string | null; first: string; modified: number; size: number; fork?: string }
@@ -137,7 +138,7 @@ export const [here, setHere] = createSignal<Endpoint>()
 /** Goes to a computer. The app starts afresh, so nothing of the last one is mixed in. */
 export function join(to: Endpoint) {
 	if (location.protocol === 'https:' && to.url.startsWith('ws:')) return toast('This page came over https, so it can only reach https addresses. The Android app can reach both.')
-	localStorage.setItem('omp.pair', JSON.stringify({ url: to.url, key: to.key }))
+	localStorage.setItem('omp.pair', JSON.stringify({ url: to.url, key: to.key, me: to.me }))
 	location.reload()
 }
 /** Disconnects. The computer stays in the list. */
@@ -158,15 +159,31 @@ export function connect(to?: Endpoint) {
 		else to = JSON.parse(localStorage.getItem('omp.pair') ?? 'null') ?? undefined
 	}
 	to ??= desktop
-	if (!to) return set('link', 'unpaired')
+	if (!to) return watcher?.to(''), set('link', 'unpaired')
 	if (!desktop) {
 		localStorage.setItem('omp.pair', JSON.stringify(to))
 		setHosts(withHost(hosts(), to))
 		setHere(to)
 	}
 	link?.stop()
-	link = new Link(to, { state: onLink, event: onEvent })
+	link = new Link(to, { state: onLink, event: onEvent }, () => watching().on)
 }
+
+/** What the computer knows this phone by. */
+const ownName = () => {
+	const name = localStorage.getItem('omp.me') ?? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18)))).replace(/\+/g, '-').replace(/\//g, '_')
+	localStorage.setItem('omp.me', name)
+	return name
+}
+
+/** Goes to the session of a pressed notification, once there is a connection to see it over. */
+function openTold() {
+	const to = state.link === 'open' && state.sessionsLoaded && watcher?.opens()
+	if (!to) return
+	const s = JSON.parse(to)
+	act(openSession({ ...s, tab: state.tabs.some(t => t.id === s.tab) ? s.tab : undefined }))
+}
+onWatch(openTold)
 
 async function onLink(s: LinkState) {
 	set('link', s)
@@ -177,6 +194,16 @@ async function onLink(s: LinkState) {
 	}
 	try {
 		const hello = await ask('hello')
+		if (!desktop && !here()!.me) {
+			// The link's key is for pairing. This phone gets one of its own, so the computer can forget it alone.
+			const mine = await ask('enroll', { me: ownName() }).catch(() => undefined) // omp desk before 0.6 has only the one key
+			if (mine) {
+				setHosts(hosts().filter(h => h.key !== here()!.key && h.name !== hello.name))
+				return connect({ url: here()!.url, key: mine.key, me: mine.id, name: hello.name } as Host)
+			}
+		}
+		// Not before its own key: that is the only one the computer lets the app stay connected with.
+		if (here()?.me) watcher?.to(JSON.stringify({ ...here(), name: hello.name, agent: navigator.userAgent }))
 		setUserThemes(hello.themes)
 		if (!desktop && hello.name) setHosts(withHost(hosts(), { ...here()!, name: hello.name }))
 		batch(() => {
@@ -189,6 +216,7 @@ async function onLink(s: LinkState) {
 			if (v.tab) act(sync(v.id))
 		}
 		await loadSessions()
+		openTold()
 		set('settings', reconcile(await ask('settings')))
 	} catch (e: any) {
 		if (state.link === 'open') toast(e.message)

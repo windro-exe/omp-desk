@@ -12,7 +12,13 @@ impl App {
     pub fn focused(&self) -> bool {
         self.0.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false)
     }
-    pub fn notify(&self, title: &str, body: &str) {
+    pub fn looking(&self, _tab: &str) -> bool {
+        self.focused()
+    }
+    pub fn idle(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+    pub fn notify(&self, title: &str, body: &str, _tab: &str) {
         let _ = self.0.notification().builder().title(title).body(body).show();
     }
     /// The page a phone's browser asks for.

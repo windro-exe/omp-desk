@@ -24,7 +24,7 @@ From then on both apps update themselves: Settings, Updates. They look at GitHub
 
 ## Phone
 
-Click the phone icon, switch on phone access, and scan the code with the Android app. On the same Wi-Fi that is all. To connect from anywhere, lead a tunnel to `http://localhost:4816` and enter its address in the same window.
+Click the phone icon, switch on phone access, and scan the code with the Android app. On the same Wi-Fi that is all. To connect from anywhere, lead a tunnel to `http://localhost:4816` and enter its address in the same window. For notifications while the app is closed, switch them on in the phone under Settings, Notifications.
 
 **Whoever has the code can run commands on your computer.** Every message is encrypted with a key that is part of the code. "Unpair all" makes the old code useless.
 

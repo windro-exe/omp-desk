@@ -6,6 +6,7 @@ import { CATS, shelves, type Cat } from './settings/catalogue'
 import { Instructions } from './settings/Instructions'
 import { Providers } from './settings/Providers'
 import { Updates } from './Updates'
+import { Watch } from './settings/Watch'
 import { DotIcon } from './dots'
 import { MineButton, onlyMine, query, Results, Rows, Search, setOnlyMine, setQuery } from './settings/rows'
 import { About, Sample } from './settings/sample'
@@ -34,7 +35,7 @@ export function Settings() {
 				<Show when={!wide() || inside()}><button type="button" class="sx-back" onClick={() => go(inside() ? at() : '')}><Icon name="chevron-right" size={18} />{inside() ? p.c.name : 'Settings'}</button></Show>
 				<Show when={!inside() && p.c.id !== 'updates'}><div class="sx-title"><DotIcon name={p.c.icon} size={60} /><div><h1>{p.c.name}</h1><p>{p.c.text}</p></div></div></Show>
 			</header>
-			<div class="sx-main"><Switch fallback={<Rows c={p.c} />}><Match when={p.c.id === 'providers'}><Providers /></Match><Match when={p.c.id === 'updates'}><Updates /></Match><Match when={p.c.id === 'instructions'}><Instructions /></Match></Switch></div>
+			<div class="sx-main"><Show when={p.c.id === 'alerts' && !inside()}><Watch /></Show><Switch fallback={<Rows c={p.c} />}><Match when={p.c.id === 'providers'}><Providers /></Match><Match when={p.c.id === 'updates'}><Updates /></Match><Match when={p.c.id === 'instructions'}><Instructions /></Match></Switch></div>
 			<Show when={p.c.id !== 'updates' && p.c.id !== 'instructions'}><aside classList={{ inside: inside() }}><Sample id={p.c.id} /><Show when={wide()}><About /></Show></aside></Show>
 		</div>
 	)

@@ -14,13 +14,13 @@ use base64::{Engine, prelude::BASE64_STANDARD as B64, prelude::BASE64_URL_SAFE_N
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     net::{SocketAddr, UdpSocket},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -50,6 +50,8 @@ struct Tab {
     stdin: mpsc::UnboundedSender<String>,
     ready: bool,
     busy: bool,
+    /// How its last answer ended, when that was not the usual way: with an error, or stopped by you.
+    cut: Option<Result<(), String>>,
     title: Option<String>,
     /// Dialogs waiting for an answer, replayed to clients that connect later.
     asks: BTreeMap<String, Value>,
@@ -65,6 +67,58 @@ struct Client {
     tx: mpsc::Sender<Arc<str>>,
     /// Who it is, for one that came in from outside.
     phone: Option<Value>,
+    /// A phone's background part: it hears what needs you and nothing else, so it can sleep.
+    watch: Arc<AtomicBool>,
+}
+
+/// A phone that was paired. Each has a key of its own, so one can be forgotten alone.
+struct Phone {
+    id: String,
+    key: link::Key,
+    name: String,
+    app: bool,
+    seen: u64,
+}
+/// Something you should know of, whether or not you are at the computer.
+#[derive(Clone)]
+struct Alert {
+    kind: &'static str,
+    title: String,
+    body: String,
+    /// The question it is about, and the answer that lets this one call through.
+    ask: Option<String>,
+    yes: Option<String>,
+    no: Option<String>,
+}
+/// After this long without a key or the pointer moving, you are not at the computer.
+const AWAY: Duration = Duration::from_secs(120);
+
+fn now_ms() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64)
+}
+/// Text without the colour codes of a terminal.
+fn clean(text: &str) -> String {
+    let mut out = String::new();
+    let mut c = text.chars().peekable();
+    while let Some(x) = c.next() {
+        match (x, c.peek()) {
+            ('\x1b', Some('[')) => drop(c.by_ref().skip(1).find(|x| ('@'..='~').contains(x))),
+            ('\x1b', Some(']')) => drop(c.by_ref().find(|x| matches!(x, '\x07' | '\\'))),
+            ('\n', _) => out.push(x),
+            _ if x.is_control() => {}
+            _ => out.push(x),
+        }
+    }
+    out.trim().into()
+}
+fn alert_of(name: &str, ask: &Value) -> Alert {
+    let text = clean(ask["title"].as_str().unwrap_or_default());
+    // Only for one call, and only when a phone shows all of what would run.
+    let whole = ask["approval"] == true && text.chars().count() <= 300 && text.lines().count() <= 8;
+    let find = |names: &[&str]| ask["options"].as_array().filter(|_| whole)?.iter().filter_map(Value::as_str).find(|o| names.contains(&o.to_ascii_lowercase().as_str())).map(String::from);
+    let (yes, no) = (find(&["approve", "approve once", "approve file"]), find(&["deny", "reject"]));
+    let body = if text.is_empty() { "Needs your answer".into() } else { text.chars().take(600).collect() };
+    Alert { kind: "ask", title: name.into(), body, ask: ask["id"].as_str().map(String::from), yes, no }
 }
 
 pub struct Host {
@@ -76,6 +130,10 @@ pub struct Host {
     local_key: link::Key,
     remote: Mutex<Option<tokio::task::JoinHandle<()>>>,
     next: AtomicU64,
+    /// The latest alerts, for a phone that was out of reach.
+    alerts: Mutex<VecDeque<Value>>,
+    /// The kinds of alerts that are switched off in the settings.
+    muted: Mutex<HashSet<String>>,
 }
 
 struct Config {
@@ -83,6 +141,7 @@ struct Config {
     remote: bool,
     /// Where a tunnel or proxy brings phones to this computer, such as `https://name.trycloudflare.com`.
     address: Option<String>,
+    phones: Vec<Phone>,
 }
 
 /// The origin of a typed address. A path cannot work: the page asks for its files at the root.
@@ -110,12 +169,16 @@ impl Config {
         let saved: Value = std::fs::read(Self::file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let key = saved["key"].as_str().and_then(|k| URL64.decode(k).ok()).and_then(|k| k.try_into().ok());
         let address = saved["address"].as_str().and_then(|a| origin(a).ok());
-        let config = Self { remote: key.is_some() && saved["remote"] == true, address, key: key.unwrap_or_else(link::random) };
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let phones = saved["phones"].as_array().into_iter().flatten();
+        let phones = phones.filter_map(|p| Some(Phone { id: text(&p["id"]), key: URL64.decode(p["key"].as_str()?).ok()?.try_into().ok()?, name: text(&p["name"]), app: p["app"] == true, seen: p["seen"].as_u64()? })).collect();
+        let config = Self { phones, remote: key.is_some() && saved["remote"] == true, address, key: key.unwrap_or_else(link::random) };
         let _ = config.save();
         config
     }
     fn save(&self) -> Result<(), String> {
-        let body = json!({ "key": URL64.encode(self.key), "remote": self.remote, "address": self.address });
+        let body = json!({ "key": URL64.encode(self.key), "remote": self.remote, "address": self.address,
+            "phones": self.phones.iter().map(|p| json!({ "id": p.id, "key": URL64.encode(p.key), "name": p.name, "app": p.app, "seen": p.seen })).collect::<Vec<_>>() });
         std::fs::create_dir_all(sessions::agent_dir()).map_err(err)?;
         std::fs::write(Self::file(), body.to_string()).map_err(err)
     }
@@ -148,7 +211,7 @@ fn new_session_id() -> String {
 /// Pairing is managed at the computer: a phone cannot read the key again, reopen the port or unpair others.
 /// A window would open, or a command run, where nobody asked for it.
 fn permitted(op: &str, remote: bool) -> bool {
-    !remote || !matches!(op, "remote" | "unpair" | "terminal" | "reveal" | "open-file" | "console")
+    !remote || !matches!(op, "remote" | "unpair" | "forget" | "terminal" | "reveal" | "open-file" | "console")
 }
 
 /// Some of omp exists only in its terminal; this file adds it for the sessions opened here.
@@ -248,7 +311,9 @@ impl Host {
             local_key: link::random(),
             remote: Default::default(),
             // Ids must differ from the last run's: a phone may still hold a view of one of its sessions.
-            next: AtomicU64::new(std::time::UNIX_EPOCH.elapsed().map_or(1, |d| d.as_millis() as u64)),
+            next: AtomicU64::new(now_ms().max(1)),
+            alerts: Default::default(),
+            muted: Default::default(),
         });
         if host.config.lock().unwrap().remote {
             let _ = host.set_remote(true).await;
@@ -270,7 +335,7 @@ impl Host {
     pub fn join(&self) -> (u64, mpsc::Receiver<Arc<str>>) {
         let client = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(CLIENT_BACKLOG);
-        self.clients.lock().unwrap().insert(client, Client { tx, phone: None });
+        self.clients.lock().unwrap().insert(client, Client { tx, phone: None, watch: Default::default() });
         (client, rx)
     }
 
@@ -330,14 +395,38 @@ impl Host {
         } else {
             vec![]
         };
-        let mut phones: Vec<Value> = self.clients.lock().unwrap().values().filter_map(|c| c.phone.clone()).collect();
-        phones.sort_by_key(|p| p["since"].as_u64());
+        // Every paired one, with whether it is here now: with omp open, or only its background part.
+        let here: Vec<(Value, bool)> = self.clients.lock().unwrap().values().filter_map(|c| Some((c.phone.clone()?, c.watch.load(Ordering::Relaxed)))).collect();
+        let mut phones: Vec<Value> = self.config.lock().unwrap().phones.iter().map(|p| {
+            let mine = |watch: bool| here.iter().filter(move |(v, w)| v["id"] == *p.id && *w == watch).filter_map(|(v, _)| v["since"].as_u64()).min();
+            let open = mine(false);
+            json!({ "id": p.id, "name": p.name, "app": p.app, "on": open.is_some(), "watch": mine(true).is_some(), "since": open.unwrap_or(p.seen) })
+        }).collect();
+        phones.extend(here.iter().filter(|(v, _)| v["id"].is_null()).map(|(v, _)| { let mut v = v.clone(); v["on"] = json!(true); v }));
+        phones.sort_by_key(|p| (p["on"] != true, p["watch"] != true, std::cmp::Reverse(p["since"].as_u64())));
         json!({ "on": on, "address": address, "port": port(), "links": links, "phones": phones })
     }
 
     fn broadcast(&self, v: &Value) {
         let text: Arc<str> = v.to_string().into();
-        self.clients.lock().unwrap().retain(|_, c| c.tx.try_send(text.clone()).is_ok());
+        self.clients.lock().unwrap().retain(|_, c| c.watch.load(Ordering::Relaxed) || c.tx.try_send(text.clone()).is_ok());
+    }
+    /// To the background part of every phone.
+    fn tell(&self, v: &Value) {
+        let text: Arc<str> = v.to_string().into();
+        self.clients.lock().unwrap().retain(|_, c| !c.watch.load(Ordering::Relaxed) || c.tx.try_send(text.clone()).is_ok());
+    }
+    /// What an alert was about is over.
+    fn hush(&self, tab: &str) {
+        self.alerts.lock().unwrap().retain(|a| a["tab"] != tab);
+        self.tell(&json!({ "ev": "hush", "tab": tab }));
+    }
+    fn key_of(&self, phone: Option<&str>) -> Option<link::Key> {
+        let config = self.config.lock().unwrap();
+        match phone {
+            None => Some(config.key),
+            Some(id) => config.phones.iter().find(|p| p.id == id).map(|p| p.key),
+        }
     }
 
     fn tabs_json(&self) -> Value {
@@ -354,10 +443,39 @@ impl Host {
         self.broadcast(&json!({ "ev": "tabs", "tabs": self.tabs_json() }));
     }
 
-    fn notify(&self, title: &str, body: &str) {
-        if !self.app.focused() {
-            self.app.notify(title, body);
+    /// At the computer Windows says it, unless you are looking at that session. The phone is told once you are not using omp here.
+    fn alert(self: &Arc<Self>, tab: &str, a: Alert) {
+        if self.muted.lock().unwrap().contains(match a.kind { "done" => "completion.notify", "error" => "error.notify", _ => "ask.notify" }) {
+            return;
         }
+        if !self.app.looking(tab) {
+            self.app.notify(&a.title, &a.body.lines().take(3).collect::<Vec<_>>().join("\n"), tab);
+        }
+        let (host, tab, began) = (self.clone(), tab.to_string(), std::time::Instant::now());
+        tokio::spawn(async move {
+            while host.app.focused() && host.app.idle() < AWAY {
+                if host.app.idle() < began.elapsed() && began.elapsed() > Duration::from_secs(5) {
+                    return; // you did something here since, so you have seen it
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+            let of = {
+                let tabs = host.tabs.lock().unwrap();
+                let t = tabs.get(&tab).filter(|t| a.ask.as_ref().map_or(!t.busy, |id| t.asks.contains_key(id)));
+                t.map(|t| (t.cwd.clone(), t.path.clone()))
+            };
+            let Some((cwd, path)) = of else { return };
+            let n = host.next.fetch_add(1, Ordering::Relaxed);
+            let v = json!({ "ev": "alert", "n": n, "at": now_ms(), "tab": tab, "cwd": cwd, "path": path, "kind": a.kind, "title": a.title, "body": a.body, "ask": a.ask, "yes": a.yes, "no": a.no });
+            {
+                let mut all = host.alerts.lock().unwrap();
+                all.push_back(v.clone());
+                if all.len() > 30 {
+                    all.pop_front();
+                }
+            }
+            host.tell(&v);
+        });
     }
 
     /// Opens a session in its own omp process, or returns the tab that already has it.
@@ -424,6 +542,7 @@ impl Host {
                 stdin,
                 ready: false,
                 busy: false,
+                cut: None,
                 title: None,
                 asks: Default::default(),
                 chrome: Default::default(),
@@ -491,26 +610,44 @@ impl Host {
         let mut changed = false;
         let mut alert = None;
         let mut quiet = false;
+        let mut over = false;
         if let Some(t) = self.tabs.lock().unwrap().get_mut(tab) {
             quiet = t.service;
             let name = || t.title.clone().unwrap_or_else(|| Path::new(&t.cwd).file_name().map_or(t.cwd.clone(), |n| n.to_string_lossy().into()));
             match kind.as_str() {
-                "agent_start" => changed = !std::mem::replace(&mut t.busy, true),
-                "session_settled" => {
+                "agent_start" => {
+                    changed = !std::mem::replace(&mut t.busy, true);
+                    over = changed;
+                }
+                "message_end" if frame["message"]["role"] == "assistant" => {
+                    t.cut = match frame["message"]["stopReason"].as_str() {
+                        Some("error") => Some(Err(clean(frame["message"]["errorMessage"].as_str().unwrap_or("The request failed")))),
+                        Some("aborted") => Some(Ok(())),
+                        _ => None,
+                    };
+                }
+                // omp says it both ways after a message of yours; the first one counts.
+                "session_settled" | "prompt_result" if kind != "prompt_result" || frame["sessionSettled"] == true => {
+                    let cut = t.cut.take();
                     if std::mem::replace(&mut t.busy, false) {
                         changed = true;
-                        alert = Some((name(), "Finished".to_string()));
+                        let of = |kind, body| Alert { kind, title: name(), body, ask: None, yes: None, no: None };
+                        alert = match cut {
+                            None => Some(of("done", "Finished".into())),
+                            Some(Err(why)) => Some(of("error", format!("Stopped with an error: {}", why.chars().take(300).collect::<String>()))),
+                            Some(Ok(())) => None,
+                        };
                     }
                 }
-                "prompt_result" if frame["sessionSettled"] == true => changed = std::mem::replace(&mut t.busy, false),
                 "extension_ui_request" => match frame["method"].as_str().unwrap_or_default() {
                     "cancel" => {
                         changed = t.asks.remove(frame["targetId"].as_str().unwrap_or_default()).is_some();
+                        over = changed;
                     }
                     "setStatus" => drop(t.chrome.insert(format!("s:{}", frame["statusKey"]), frame.clone())),
                     "setWidget" => drop(t.chrome.insert(format!("w:{}", frame["widgetKey"]), frame.clone())),
                     "select" | "confirm" | "input" | "editor" | "ask" | "form" => {
-                        alert = Some((name(), frame["title"].as_str().unwrap_or("Needs your answer").lines().next().unwrap_or_default().to_string()));
+                        alert = Some(alert_of(&name(), &frame));
                         t.asks.insert(id.clone(), frame.clone());
                         changed = true;
                     }
@@ -527,8 +664,11 @@ impl Host {
                 _ => {}
             }
         }
-        if let Some((title, body)) = alert.filter(|_| !quiet) {
-            self.notify(&title, &body);
+        if over && !quiet {
+            self.hush(tab);
+        }
+        if let Some(a) = alert.filter(|_| !quiet) {
+            self.alert(tab, a);
         }
         if changed {
             self.announce();
@@ -573,6 +713,7 @@ impl Host {
             let _ = t.stdin.send(frame.to_string());
             drop(tabs);
             self.broadcast(&json!({ "ev": "answered", "tab": tab, "id": id }));
+            self.hush(tab);
             self.announce();
             return Ok(());
         }
@@ -757,10 +898,21 @@ impl Host {
                         v.as_object_mut().map(|o| o.remove("value"));
                     }
                 }
+                *self.muted.lock().unwrap() = all.as_object().into_iter().flatten().filter(|(k, v)| k.ends_with(".notify") && v["value"] == "off").map(|(k, _)| k.clone()).collect();
                 all
             }
-            "set" => json!(self.omp(&["config", "set", s("key")?, "--", s("value")?]).await?),
-            "reset" => json!(self.omp(&["config", "reset", s("key")?]).await?),
+            "set" => {
+                let (key, value) = (s("key")?, s("value")?);
+                let said = self.omp(&["config", "set", key, "--", value]).await?;
+                let mut muted = self.muted.lock().unwrap();
+                if value == "off" { muted.insert(key.into()); } else { muted.remove(key); }
+                json!(said)
+            }
+            "reset" => {
+                let said = self.omp(&["config", "reset", s("key")?]).await?;
+                self.muted.lock().unwrap().remove(s("key")?);
+                json!(said)
+            }
             "usage" => json(self.omp(&["usage", "--json"]).await?)?,
             "models" => json(self.omp(&["models", "--json"]).await?)?["models"].take(),
             "services" => json!(services::list(&std::fs::read_to_string(models_file()).unwrap_or_default())),
@@ -815,10 +967,52 @@ impl Host {
                 {
                     let mut config = self.config.lock().unwrap();
                     config.key = link::random();
+                    config.phones.clear();
                     config.save()?;
                 }
                 self.drop_phones();
                 self.remote_info()
+            }
+            // It knows the shared key too, from when it was paired, so that one changes. The others have their own.
+            "forget" => {
+                let id = req["phone"].as_str();
+                {
+                    let mut config = self.config.lock().unwrap();
+                    config.key = link::random();
+                    config.phones.retain(|p| Some(p.id.as_str()) != id);
+                    config.save()?;
+                }
+                self.clients.lock().unwrap().retain(|_, c| c.phone.as_ref().is_none_or(|p| p["id"].is_string() && p["id"].as_str() != id));
+                self.remote_info()
+            }
+            // A phone that came in with the shared key gets one of its own.
+            "enroll" if remote => {
+                let id = s("me")?;
+                if !(16..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                    return Err("That is not the name of a phone".into());
+                }
+                let key: link::Key = link::random();
+                let mut clients = self.clients.lock().unwrap();
+                let phone = clients.get_mut(&client).and_then(|c| c.phone.as_mut()).ok_or("Not connected")?;
+                phone["id"] = json!(id);
+                let (name, app) = (phone["name"].as_str().unwrap_or_default().to_string(), phone["app"] == true);
+                drop(clients);
+                let mut config = self.config.lock().unwrap();
+                config.phones.retain(|p| p.id != id);
+                if config.phones.len() >= 50 {
+                    let old = config.phones.iter().enumerate().min_by_key(|(_, p)| p.seen).map(|(i, _)| i);
+                    old.map(|i| config.phones.remove(i));
+                }
+                config.phones.push(Phone { id: id.into(), key, name, app, seen: now_ms() });
+                config.save()?;
+                json!({ "id": id, "key": URL64.encode(key) })
+            }
+            // The background part of a phone: from here on it hears alerts alone, and first those it missed.
+            "watch" if remote => {
+                let after = req["after"].as_u64();
+                self.clients.lock().unwrap().get(&client).ok_or("Not connected")?.watch.store(true, Ordering::Relaxed);
+                let missed: Vec<Value> = self.alerts.lock().unwrap().iter().filter(|a| after.is_some_and(|n| a["n"].as_u64() > Some(n)) && a["at"].as_u64() > Some(now_ms().saturating_sub(12 * 3_600_000))).cloned().collect();
+                json!({ "n": self.next.load(Ordering::Relaxed) - 1, "missed": missed })
             }
             "browse" => {
                 let url = s("url")?;
@@ -980,9 +1174,13 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
     let knock = if remote { Some(KNOCKING.try_acquire().ok()?) } else { None };
     let (mut out, mut input) = socket.split();
     let hello = tokio::time::timeout(Duration::from_secs(10), input.next()).await.ok()??.ok()?;
-    let theirs = B64.decode(hello.to_text().ok()?).ok().filter(|r| r.len() == 16)?;
+    // A paired phone says which one it is; a new one has only the shared key.
+    let hello = hello.to_text().ok()?;
+    let (hello, who) = hello.split_once(' ').map_or((hello, None), |(h, w)| (h, Some(w.to_string())));
+    let theirs = B64.decode(hello).ok().filter(|r| r.len() == 16)?;
     let ours: [u8; 16] = link::random();
-    let key = if remote { host.config.lock().unwrap().key } else { host.local_key };
+    // For one that was forgotten no key fits, as for a stranger.
+    let key = if remote { host.key_of(who.as_deref()).unwrap_or_else(link::random) } else { host.local_key };
     let (mut sealer, mut opener) = link::channel(&key, &theirs, &ours);
     out.send(Message::text(B64.encode(ours))).await.ok()?;
 
@@ -995,25 +1193,34 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
     let (tx, mut rx) = mpsc::channel::<Arc<str>>(CLIENT_BACKLOG);
     let phone = remote.then(|| {
         let (name, app) = device(agent);
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        json!({ "name": name, "app": app, "since": since })
+        let since = now_ms();
+        json!({ "id": who, "name": name, "app": app, "since": since })
     });
-    host.clients.lock().unwrap().insert(client, Client { tx: tx.clone(), phone });
+    let watch = Arc::new(AtomicBool::new(false));
+    host.clients.lock().unwrap().insert(client, Client { tx: tx.clone(), phone, watch: watch.clone() });
     // Checked after joining: access switched off or unpaired during the handshake would otherwise miss this client.
-    if remote && (host.remote.lock().unwrap().is_none() || host.config.lock().unwrap().key != key) {
+    if remote && (host.remote.lock().unwrap().is_none() || host.key_of(who.as_deref()) != Some(key)) {
         host.clients.lock().unwrap().remove(&client);
         return None;
     }
     let writer = tokio::spawn(async move {
         // Tunnels hang up on a connection that says nothing; Cloudflare does so after 100 seconds.
         let mut pulse = tokio::time::interval(Duration::from_secs(30));
+        let mut beat = 0;
         loop {
             let message = tokio::select! {
                 text = rx.recv() => match text {
                     Some(text) => Message::binary(sealer.seal(text.as_bytes())),
                     None => break,
                 },
-                _ = pulse.tick() => Message::Ping(Default::default()),
+                _ = pulse.tick() => {
+                    // Each one wakes the phone.
+                    beat += 1;
+                    if watch.load(Ordering::Relaxed) && beat % 3 != 0 {
+                        continue;
+                    }
+                    Message::Ping(Default::default())
+                }
             };
             if out.send(message).await.is_err() {
                 break;
@@ -1053,7 +1260,14 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
             break;
         }
     }
-    host.clients.lock().unwrap().remove(&client);
+    let left = host.clients.lock().unwrap().remove(&client).and_then(|c| c.phone);
+    if let Some(id) = left.as_ref().and_then(|p| p["id"].as_str()) {
+        let mut config = host.config.lock().unwrap();
+        if let Some(p) = config.phones.iter_mut().find(|p| p.id == id) {
+            p.seen = now_ms();
+            let _ = config.save();
+        }
+    }
     writer.abort();
     None
 }
@@ -1098,10 +1312,19 @@ mod tests {
 
     #[test]
     fn a_phone_cannot_manage_pairing() {
-        for op in ["remote", "unpair", "terminal", "reveal", "open-file", "console"] {
+        for op in ["remote", "unpair", "forget", "terminal", "reveal", "open-file", "console"] {
             assert!(!permitted(op, true) && permitted(op, false));
         }
         assert!(permitted("send", true));
+    }
+
+    #[test]
+    fn only_a_short_command_can_be_approved_from_afar() {
+        let ask = |title: &str| json!({ "id": "a", "approval": true, "title": title, "options": ["Always approve", "Approve once", "Deny"] });
+        let a = alert_of("adi-web", &ask("\x1b[1mRun\x1b[0m\n\x1b]0;t\x07npm test"));
+        assert_eq!((a.body.as_str(), a.yes.as_deref(), a.no.as_deref()), ("Run\nnpm test", Some("Approve once"), Some("Deny")));
+        assert!(alert_of("x", &ask(&"rm ".repeat(200))).yes.is_none());
+        assert!(alert_of("x", &json!({ "id": "b", "title": "Which one?", "options": ["Approve"] })).yes.is_none());
     }
 
     #[test]

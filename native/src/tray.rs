@@ -91,7 +91,7 @@ fn icon(w: HWND, what: NOTIFY_ICON_MESSAGE) {
         Shell_NotifyIconW(what, &n);
     }
 }
-fn ask(what: &AtomicBool) {
+pub fn ask(what: &AtomicBool) {
     what.store(true, Ordering::Relaxed);
     if let Some(wake) = WAKE.get() {
         wake();

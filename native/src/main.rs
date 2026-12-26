@@ -314,7 +314,7 @@ impl eframe::App for App {
     /// Runs even while the window is hidden or minimised.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         let (front, closing) = ctx.input(|i| (i.raw.focused && i.viewport().visible() != Some(false), i.viewport().close_requested()));
-        self.app.0.store(front, Ordering::Relaxed);
+        self.app.front.store(front, Ordering::Relaxed);
         #[cfg(windows)]
         {
             if tray::QUIT.load(Ordering::Relaxed) {
@@ -338,6 +338,10 @@ impl eframe::App for App {
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Windows leaves a minimised window only a strip, in which nothing fits.
+        if ui.max_rect().height() < 120.0 {
+            return;
+        }
         let (now, front) = ctx.input(|i| (i.time, i.focused));
         // Windows says when the screen is ready for the next picture. NVIDIA's own wait (`vsync`) now and then spins a whole processor core.
         // Not while Windows moves the window: it does that on this same thread, and every wait would be a step behind the hand.
@@ -348,6 +352,13 @@ impl eframe::App for App {
         }
         let state = self.hand.desk.clone();
         let mut d = state.lock().unwrap();
+        // A message of Windows was pressed.
+        let wanted = self.app.wanted.lock().unwrap().take();
+        if let Some(t) = wanted.and_then(|id| d.tabs.iter().find(|t| t.id == id).cloned()) {
+            self.hand.open_session(&mut d, t.path.as_deref(), &t.cwd, Some(&t.id));
+            self.kept.go = Some("");
+        }
+        *self.app.shows.lock().unwrap() = d.now().filter(|_| self.page.is_empty() && !self.home).and_then(|v| v.tab.clone());
 
         // the look follows its settings
         let name = if d.prefs.theme == "omp" { d.settings["theme.dark"]["value"].as_str().unwrap_or_default().to_string() } else { d.prefs.theme.clone() };

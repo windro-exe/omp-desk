@@ -1,7 +1,8 @@
 // Client half of src-tauri/src/link.rs: a sealed WebSocket with requests, replies and events.
 import nacl from 'tweetnacl'
 
-export type Endpoint = { url: string; key: string }
+/** `me` is the name this phone was given its own key under; without it the key is the one from the pairing link. */
+export type Endpoint = { url: string; key: string; me?: string }
 export type LinkState = 'connecting' | 'open' | 'lost' | 'refused'
 
 const bytes = (b64: string) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
@@ -23,16 +24,32 @@ export class Link {
 	#send?: (v: unknown) => void
 	#retry = 0
 	#stopped = false
+	#nap?: ReturnType<typeof setTimeout>
 
 	constructor(
 		readonly to: Endpoint,
 		readonly on: { state: (s: LinkState) => void; event: (e: any) => void },
+		/** Lets go while nobody looks, for an app that hears what matters in another way. */
+		readonly rests = () => false,
 	) {
 		this.#connect()
 		// A phone coming back from sleep holds a dead socket; try again at once.
 		document.addEventListener('visibilitychange', () => {
-			if (!document.hidden && !this.#stopped && this.#ws?.readyState !== WebSocket.OPEN) this.#connect()
+			if (document.hidden) this.#rest()
+			else if (!this.#stopped && this.#ws?.readyState !== WebSocket.OPEN) this.#connect()
 		})
+	}
+
+	#rest() {
+		clearTimeout(this.#nap)
+		this.#nap = setTimeout(() => {
+			if (!document.hidden || this.#stopped || !this.rests()) return
+			if (this.#waiting.size) return this.#rest() // a download, or an answer on its way
+			const ws = this.#ws
+			this.#ws = this.#send = undefined
+			ws?.close()
+			this.on.state('lost')
+		}, 20000)
 	}
 
 	#connect() {
@@ -44,7 +61,7 @@ export class Link {
 		let key: Uint8Array | undefined
 		let sent = 0
 		let received = 0
-		ws.onopen = () => ws.send(base64(mine))
+		ws.onopen = () => ws.send(base64(mine) + (this.to.me ? ` ${this.to.me}` : ''))
 		ws.onmessage = ({ data }) => {
 			if (ws !== this.#ws) return
 			if (!key) {

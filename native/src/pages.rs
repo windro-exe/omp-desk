@@ -32,6 +32,8 @@ pub struct Sheets {
     naming: Option<String>,
     made: Arc<Mutex<Option<String>>>,
     address: Option<String>,
+    /// The code to get the app with is shown.
+    get: bool,
     found: Arc<Mutex<Option<&'static str>>>,
     over: Arc<Mutex<bool>>,
 }
@@ -455,17 +457,31 @@ impl Sheets {
             return;
         }
         ui.add_space(16.0);
-        words(ui, kit, say("Connected now", sans(14.0), 21.0, look.fg, w), 0.0);
+        words(ui, kit, say("Your phones", sans(14.0), 21.0, look.fg, w), 0.0);
         let phones: Vec<&Value> = info["phones"].as_array().into_iter().flatten().collect();
         if phones.is_empty() {
-            small(ui, kit, "No phone. One shows up here while it has omp open.");
+            small(ui, kit, "None yet. Scan the code below in the omp app.");
         }
         for p in phones {
             let (_, r) = ui.allocate_space(vec2(w, 46.0));
-            crate::art::icon(ui.painter(), "smartphone", pos2(r.min.x + 9.0, r.center().y), 18.0, look.accent_text);
-            cut(ui.painter(), pos2(r.min.x + 30.0, r.center().y - 9.0), s(p, "name"), sans(14.0), look.fg, w - 30.0);
-            let how = format!("{}, since {}", if p["app"] == true { "omp app" } else { "Browser" }, beside::clock(p["since"].as_f64().unwrap_or(0.0)));
-            cut(ui.painter(), pos2(r.min.x + 30.0, r.center().y + 10.0), &how, sans(12.25), look.ink3, w - 30.0);
+            let here = p["on"] == true || p["watch"] == true;
+            let fw = wide(ui.painter(), "Forget", mid(14.0)) + 32.0;
+            let room = w - 38.0 - fw;
+            crate::art::icon(ui.painter(), "smartphone", pos2(r.min.x + 9.0, r.center().y), 18.0, if here { look.accent_text } else { look.ink3 });
+            cut(ui.painter(), pos2(r.min.x + 30.0, r.center().y - 9.0), s(p, "name"), sans(14.0), if here { look.fg } else { look.ink2 }, room);
+            let kind = if p["app"] == true { "omp app" } else { "Browser" };
+            let since = p["since"].as_f64().unwrap_or(0.0);
+            let how = if p["on"] == true { format!("{kind}, open since {}", beside::clock(since)) } else if p["watch"] == true { format!("{kind}, connected for notifications") } else { format!("{kind}, last here {}", match crate::side::ago(since) { t if t == "now" => "just now".into(), t => format!("{t} ago") }) };
+            cut(ui.painter(), pos2(r.min.x + 30.0, r.center().y + 10.0), &how, sans(12.25), look.ink3, room);
+            let hit = ui.push_id(s(p, "id"), |ui| pill(ui, kit, pos2(r.max.x - fw, r.min.y + 5.0), "Forget", false, true)).inner;
+            if hit.on_hover_text("It has to scan a new code to come back").clicked() {
+                let (h, id, name) = (kit.hand.clone(), p["id"].clone(), s(p, "name").to_string());
+                put(kit, key, async move {
+                    let v = h.ask("forget", json!({ "phone": id })).await?;
+                    h.with(|d| d.toast(format!("{name} can no longer connect. The pairing code is a new one."), Level::Info));
+                    Ok(v)
+                });
+            }
         }
         ui.add_space(16.0);
         let address = s(&info, "address").to_string();
@@ -516,9 +532,9 @@ impl Sheets {
                 }
             }
         }
+        ui.add_space(12.0);
         let links: Vec<&Value> = info["links"].as_array().into_iter().flatten().collect();
         let Some(l) = links.get(self.at).or(links.first()) else { return };
-        ui.add_space(12.0);
         if links.len() > 1 {
             let names: Vec<&str> = links.iter().map(|l| s(l, "name")).collect();
             let (_, r) = ui.allocate_space(vec2(w, 36.0));
@@ -555,6 +571,38 @@ impl Sheets {
         let safe = if s(l, "url").starts_with("https:") { "In a browser the page comes through your tunnel, so use one you trust; the app brings its own." } else { "In a browser the page itself is not, so open it only on a network you trust." };
         let t = format!("Anyone with this code can run commands on this computer. Messages are always sealed. {safe}");
         words(ui, kit, say(&t, sans(14.0), 21.0, look.ink3, w), 0.0);
+        ui.add_space(22.0);
+        words(ui, kit, say("The app for Android", sans(14.0), 21.0, look.fg, w), 0.0);
+        small(ui, kit, "Always the newest version, from the project's page on GitHub.");
+        ui.add_space(8.0);
+        let (_, r) = ui.allocate_space(vec2(w, 36.0));
+        // The pairing code above has a "Copy link" too.
+        ui.push_id("app", |ui| {
+            let a = pill(ui, kit, r.min, if self.get { "Hide code" } else { "Show as code" }, false, false);
+            let b = pill(ui, kit, pos2(a.rect.max.x + 6.0, r.min.y), "Copy link", false, false);
+            if b.clicked() {
+                kit.kept.clip = Some(crate::setup::APK.into());
+                kit.later(|_, d, _| d.toast("Copied", Level::Info));
+            }
+            if pill(ui, kit, pos2(b.rect.max.x + 6.0, r.min.y), "Download", false, false).clicked() {
+                let h = kit.hand.clone();
+                kit.hand.run(async move { h.ask("browse", json!({ "url": crate::setup::APK })).await });
+            }
+            if a.clicked() {
+                self.get = !self.get;
+            }
+            if self.get {
+                static CODE: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| crate::host::code(crate::setup::APK));
+                ui.add_space(16.0);
+                let (_, r) = ui.allocate_space(vec2(w, 216.0));
+                qr(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(216.0)), &CODE);
+                ui.add_space(14.0);
+                words(ui, kit, say("Scan it with your phone's camera and install the app. Then scan the pairing code above in it.", sans(14.0), 21.0, look.ink3, w), 0.0);
+                if a.clicked() {
+                    ui.scroll_to_cursor(Some(Align::BOTTOM));
+                }
+            }
+        });
     }
 
     fn modes(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, w: f32) {

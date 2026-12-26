@@ -4,7 +4,7 @@ use include_dir::{Dir, include_dir};
 use std::{
     path::Path,
     process::Command,
-    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
 };
 
 /// The page a phone's browser asks for: the same one the web app shows.
@@ -13,7 +13,13 @@ const CSP: &str = include_str!("../../public/csp.txt");
 
 /// Whether the window is in front. The window says so as it draws.
 #[derive(Clone, Default)]
-pub struct App(pub Arc<AtomicBool>);
+pub struct App {
+    pub front: Arc<AtomicBool>,
+    /// The session on show, by its tab.
+    pub shows: Arc<Mutex<Option<String>>>,
+    /// The session whose message was pressed. The window takes it when it next wakes.
+    pub wanted: Arc<Mutex<Option<String>>>,
+}
 pub struct Asset {
     pub mime: String,
     pub csp: String,
@@ -21,18 +27,40 @@ pub struct Asset {
 }
 impl App {
     pub fn focused(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.front.load(Ordering::Relaxed)
     }
-    pub fn notify(&self, title: &str, body: &str) {
+    pub fn looking(&self, tab: &str) -> bool {
+        self.focused() && self.shows.lock().unwrap().as_deref() == Some(tab)
+    }
+    /// How long nobody has touched this computer.
+    pub fn idle(&self) -> std::time::Duration {
+        #[cfg(windows)]
+        // SAFETY: the structure is two numbers, and its size is given.
+        unsafe {
+            use windows_sys::Win32::{System::SystemInformation::GetTickCount, UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}};
+            let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+            if GetLastInputInfo(&mut last) != 0 {
+                return std::time::Duration::from_millis(GetTickCount().wrapping_sub(last.dwTime) as u64);
+            }
+        }
+        std::time::Duration::ZERO
+    }
+    /// A press on it brings the window to that session.
+    pub fn notify(&self, title: &str, body: &str, tab: &str) {
         #[cfg(windows)]
         {
             use tauri_winrt_notification::Toast;
             // Windows knows the app by name once it is installed; until then the message comes under PowerShell's.
             let id = if crate::install::here() { crate::install::ID } else { Toast::POWERSHELL_APP_ID };
-            let _ = Toast::new(id).title(title).text1(body).show();
+            let (app, tab) = (self.clone(), tab.to_string());
+            let _ = Toast::new(id).title(title).text1(body).on_activated(move |_| {
+                *app.wanted.lock().unwrap() = Some(tab.clone());
+                crate::tray::ask(&crate::tray::SHOW);
+                Ok(())
+            }).show();
         }
         #[cfg(not(windows))]
-        let _ = (title, body);
+        let _ = (title, body, tab);
     }
     pub fn asset(&self, path: &str) -> Option<Asset> {
         let file = PAGE.get_file(path.trim_start_matches('/'))?;

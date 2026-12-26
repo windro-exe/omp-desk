@@ -11,6 +11,7 @@ import { sheetPull } from './swipe'
 import { ompTheme, Overlays, Pair } from './Overlays'
 import { warm } from './crossing'
 import { watchUpdates } from './update'
+import { watcher } from './watch'
 import { boxTab, doomed, setBoxTab, overlay, page, panel, place, question, setOverlay, setPage, setPanel, setPlace, setSheet, sheet, split, margin, setMargin } from './panel'
 import { Pi, stand } from './parts'
 import { Plugins } from './Plugins'
@@ -112,6 +113,7 @@ export function App() {
 	createEffect(() => view() && requestIdleCallback(warm))
 	createEffect(() => ((world.alive = openTabs().filter(t => t.busy || t.asks.length).length), wake()))
 	watchDone()
+	createEffect(() => watcher?.shows((!page() && view()?.tab) || ''))
 	onMount(watchUpdates)
 	// Whatever is opened next is meant to be seen.
 	createEffect(on(() => state.current, id => (id && setPage(''), setSheet(false)), { defer: true }))

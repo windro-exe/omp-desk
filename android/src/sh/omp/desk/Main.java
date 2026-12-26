@@ -64,6 +64,7 @@ public class Main extends Activity {
 		s.setAllowFileAccess(false);
 		// Only the app's own page ever stands here: links open outside, and its rules let no other script or frame in.
 		web.addJavascriptInterface(new Shelf(this), "ompShelf");
+		web.addJavascriptInterface(new Watch.Bridge(this), "ompWatch");
 		web.setWebViewClient(new WebViewClient() {
 			@Override
 			public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -114,7 +115,33 @@ public class Main extends Activity {
 		});
 		setContentView(web);
 		if (saved == null || web.restoreState(saved) == null) web.loadUrl(HOME);
-		if (saved == null) pair(getIntent());
+		if (saved == null) came(getIntent());
+	}
+
+	private void came(Intent i) {
+		String open = i.getStringExtra("open");
+		if (open == null) pair(i);
+		else Watch.opens = open;
+	}
+
+	/** Tells the page that something it shows may have changed outside of it. */
+	void changed() {
+		web.evaluateJavascript("dispatchEvent(new Event('omp-watch'))", null);
+	}
+
+	@Override
+	protected void onResume() {
+		super.onResume();
+		Watch.front = true;
+		// The person may come from Android's own switches.
+		Watch.settle(this);
+		changed();
+	}
+
+	@Override
+	protected void onPause() {
+		Watch.front = false;
+		super.onPause();
 	}
 
 	private WebResourceResponse asset(String path) {
@@ -234,7 +261,7 @@ public class Main extends Activity {
 	@Override
 	protected void onNewIntent(Intent i) {
 		super.onNewIntent(i);
-		pair(i);
+		came(i);
 	}
 
 	private boolean start(Intent i, int code) {
@@ -246,7 +273,7 @@ public class Main extends Activity {
 		}
 	}
 
-	private void start(Intent i) {
+	void start(Intent i) {
 		start(i, -1);
 	}
 
@@ -270,7 +297,13 @@ public class Main extends Activity {
 
 	@Override
 	public void onRequestPermissionsResult(int code, String[] names, int[] answers) {
-		if (code == 2) film(answers.length > 0 && answers[0] == PackageManager.PERMISSION_GRANTED);
+		boolean yes = answers.length > 0 && answers[0] == PackageManager.PERMISSION_GRANTED;
+		if (code == 2) film(yes);
+		if (code != 3) return;
+		// Once refused for good, Android no longer asks.
+		if (!yes && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) Watch.switches(this);
+		Watch.settle(this);
+		changed();
 	}
 
 	private void film(boolean yes) {

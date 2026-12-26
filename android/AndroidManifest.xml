@@ -6,6 +6,14 @@
 	<uses-permission android:name="android.permission.CAMERA" />
 	<!-- Asked for only when a new version needs the app itself anew; Android asks the person each time. -->
 	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+	<!-- For notifications while the app is closed, which the person switches on in its settings. -->
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+	<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+	<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
 	<uses-feature android:name="android.hardware.camera" android:required="false" />
 	<!-- Cleartext: the computer has no certificate. What goes over the wire is sealed by the app itself (src/link.ts).
 	     No backup: the pairing key must not leave the phone. -->
@@ -29,5 +37,14 @@
 			</intent-filter>
 		</activity>
 		<receiver android:name=".Main$Installed" android:exported="false" />
+		<service android:name=".Watch" android:exported="false" android:foregroundServiceType="specialUse">
+			<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Stays connected to the person's own computer and tells when their agent is done or has a question" />
+		</service>
+		<receiver android:name=".Watch$Boot" android:exported="false">
+			<intent-filter>
+				<action android:name="android.intent.action.BOOT_COMPLETED" />
+				<action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+			</intent-filter>
+		</receiver>
 	</application>
 </manifest>
