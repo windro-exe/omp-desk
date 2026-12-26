@@ -194,6 +194,9 @@ impl Sky {
     pub fn fresh(&self) -> bool {
         self.show < 1.0
     }
+    pub fn stirred(&self) -> bool {
+        self.show < 1.0 || self.left || !self.made || self.t - self.mouse.1 < 1.5
+    }
     pub fn gone(&self) -> bool {
         self.left && self.show <= 0.0
     }

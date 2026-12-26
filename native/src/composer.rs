@@ -581,7 +581,7 @@ fn vim_keys(ctx: &Context, id: Id, vim: &mut crate::vim::Vim, text: &mut String)
         (*text, at) = (t, n);
         true
     };
-    ctx.input_mut(|i| i.events.retain(|e| match e {
+    ctx.input_mut(|i| i.events.retain_mut(|e| match e {
         Event::Key { key: Key::Escape, pressed: true, modifiers, .. } if modifiers.is_none() => {
             let ours = !vim.on || !vim.wait.is_empty();
             vim.on = true;
@@ -599,7 +599,18 @@ fn vim_keys(ctx: &Context, id: Id, vim: &mut crate::vim::Vim, text: &mut String)
             _ => true,
         },
         // What follows an `i` in the same moment is typed, so it stays.
-        Event::Text(t) if vim.on => !t.chars().fold(false, |any, c| key(vim, &c.to_string()) || any),
+        Event::Text(t) if vim.on => {
+            let (mut any, mut rest) = (false, t.chars());
+            while vim.on && let Some(c) = rest.next() {
+                any |= key(vim, &c.to_string());
+            }
+            let left = rest.as_str().to_string();
+            let keep = !any || !left.is_empty();
+            if !left.is_empty() {
+                *t = left;
+            }
+            keep
+        }
         _ => true,
     }));
     if at != was {

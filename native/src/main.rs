@@ -115,7 +115,7 @@ impl App {
         let host = rt.block_on(host::Host::start(app.clone()));
         let prefs = prefs::Prefs::load();
         let ctx = cc.egui_ctx.clone();
-        let hand = Hand::new(host, rt.handle().clone(), prefs.clone(), move || ctx.request_repaint());
+        let hand = Hand::new(host, rt.handle().clone(), prefs.clone(), move || ctx.request_repaint_after(Duration::from_millis(30)));
         #[cfg(windows)]
         tray::start({ let ctx = cc.egui_ctx.clone(); move || ctx.request_repaint() });
         let look = theme::look(&prefs.theme, &prefs.accent, &[]);
@@ -475,11 +475,12 @@ impl eframe::App for App {
             }
             ctx.request_repaint_after(Duration::from_millis(850));
         }
-        // Nothing is drawn again unless something moves: the lake smoothly, a sign of work calmly, an idle window not at all.
+        // Nothing is drawn again unless something moves: the lake smoothly while it is touched and calmly while it drifts, a sign of work calmly, an idle window not at all.
         if acted || self.page != was {
             ctx.request_repaint();
-        } else if lake && moving {
-            ctx.request_repaint_after(Duration::from_millis(15));
+        } else if lake && moving && self.start.stirred() {
+            // Anything under a sixtieth of a second makes egui spin a whole processor core between two drawings.
+            ctx.request_repaint_after(Duration::from_millis(18));
         } else if alive {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if d.now().is_some_and(View::busy) || d.toasts.iter().any(|t| t.until > Instant::now()) {

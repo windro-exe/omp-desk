@@ -141,6 +141,10 @@ impl Start {
         });
     }
 
+    /// Whether something happens on the lake, or it only drifts.
+    pub fn stirred(&self) -> bool {
+        self.sky.lock().unwrap().stirred()
+    }
     /// The lake behind everything. It goes on for a moment after a session has opened.
     pub fn ground(&mut self, ui: &mut Ui, d: &Desk, window: Rect, side: f32, now: f64, moving: bool, home: bool) -> bool {
         let mut sky = self.sky.lock().unwrap();

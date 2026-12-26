@@ -29,7 +29,11 @@ impl Drive {
     pub fn feed(&mut self, ctx: &Context, raw: &mut RawInput, hand: &Hand) {
         raw.focused = true;
         raw.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerGone | Event::WindowFocused(_)));
-        ctx.request_repaint_after(Duration::from_millis(16));
+        // Done: the app is left to its own pace, so what it costs can be measured.
+        if self.steps.is_empty() && self.until.is_none_or(|u| u <= Instant::now()) {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(18));
         ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         if self.until.is_some_and(|u| u > Instant::now()) {
             return;
