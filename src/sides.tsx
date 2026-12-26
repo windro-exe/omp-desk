@@ -181,11 +181,12 @@ export function runFrom(items: Item[], i: number, b: number): Stop[] | undefined
 		for (; b < item.blocks.length; b++) {
 			const block = item.blocks[b]
 			if (!isStep(block)) break run
-			if (block.t !== 'text') out.push({ key: block.t === 'tool' ? block.id : `${item.at}:${b}`, block, item, at: b })
+			// Some models keep their thoughts to themselves: once such a thought is over there is nothing to show.
+			const blank = block.t === 'text' || (block.t === 'thinking' && !block.text.trim() && !(item.live && b === item.blocks.length - 1))
+			if (!blank) out.push({ key: block.t === 'tool' ? block.id : `${item.at}:${b}`, block, item, at: b })
 		}
 		if (item.error) break
 	}
-	// A message often starts with a text that is still empty.
 	return out.length ? out : undefined
 }
 

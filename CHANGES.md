@@ -2,6 +2,10 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.6 (27 December 2026)
+
+- A thought the model sent without any words no longer leaves an empty "Thought" row. To get the words, turn off "Omit Thinking summaries" in the settings, under Model.
+
 ## 0.6.5 (27 December 2026)
 
 - What omp did now stands in one line under the words it belongs to, with a dotted sign for each kind of work. Failed steps are red even while it is closed. Click it to see every step.

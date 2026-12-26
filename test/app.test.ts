@@ -285,6 +285,11 @@ test('steps gather over messages, up to what is said', async () => {
 	for (const [i, b] of [[0, 0], [0, 2], [1, 0], [2, 0], [3, 0]]) assert.equal(run(i, b), undefined)
 	assert.deepEqual(run(2, 2), ['5'])
 	assert.equal(runFrom([says('e', { t: 'text', text: '' })] as any, 0, 0), undefined)
+	// A thought without words shows only while it lasts.
+	const mute = says('m', { t: 'thinking', text: '' })
+	assert.equal(runFrom([mute] as any, 0, 0), undefined)
+	assert.equal(runFrom([{ ...mute, live: true }] as any, 0, 0)?.length, 1)
+	assert.deepEqual(runFrom([says('n', { t: 'thinking', text: '' }, { t: 'tool', id: '9', name: 'read', args: {} })] as any, 0, 0)?.map(s => s.key), ['9'])
 	const { onTheWay, partsOf, more } = await vite.ssrLoadModule('/src/sides.tsx') as typeof import('../src/sides')
 	assert.deepEqual([onTheWay(items, 0, 0), onTheWay([items[0], says('z', text)], 1, 0)], [true, false])
 	const call = (name: string, on: string, failed = false) => ({ name, on, failed })

@@ -142,10 +142,10 @@ fn is_step(b: Option<&Block>, tools: &str, thinking: &str) -> bool {
 fn run_from(items: &[Item], i: usize, b: usize, tools: &str, thinking: &str) -> Option<Vec<(usize, usize)>> {
     let step = |x: Option<&Block>| is_step(x, tools, thinking);
     let of = |i: usize| match items.get(i).map(|i| &i.kind) {
-        Some(Kind::Assistant { blocks, error, .. }) => Some((blocks, error.is_some())),
+        Some(Kind::Assistant { blocks, error, live, .. }) => Some((blocks, error.is_some(), *live)),
         _ => None,
     };
-    let (blocks, _) = of(i)?;
+    let (blocks, ..) = of(i)?;
     let before = match b {
         0 => i.checked_sub(1).and_then(of).filter(|b| !b.1).and_then(|b| b.0.last()),
         b => blocks.get(b - 1),
@@ -154,12 +154,18 @@ fn run_from(items: &[Item], i: usize, b: usize, tools: &str, thinking: &str) -> 
         return None;
     }
     let (mut out, mut i, mut b) = (vec![], i, b);
-    'run: while let Some((blocks, failed)) = of(i) {
+    'run: while let Some((blocks, failed, live)) = of(i) {
         while let Some(x) = blocks.get(b) {
             if !step(Some(x)) {
                 break 'run;
             }
-            if !matches!(x, Block::Text(_)) {
+            // Some models keep their thoughts to themselves: once such a thought is over there is nothing to show.
+            let blank = match x {
+                Block::Text(_) => true,
+                Block::Thinking(t) => t.trim().is_empty() && !(live && b + 1 == blocks.len()),
+                _ => false,
+            };
+            if !blank {
                 out.push((i, b));
             }
             b += 1;
@@ -169,7 +175,6 @@ fn run_from(items: &[Item], i: usize, b: usize, tools: &str, thinking: &str) -> 
         }
         (i, b) = (i + 1, 0);
     }
-    // A message often starts with a text that is still empty.
     (!out.is_empty()).then_some(out)
 }
 /// Words on the way: omp went on working after them. What it says last is the answer.
@@ -1348,6 +1353,15 @@ mod tests {
         assert_eq!((run_from(&items, 0, 0, "preview", "live").unwrap().len(), run_from(&items, 1, 0, "preview", "live").unwrap().len()), (1, 1));
         assert!(run_from(&items, 0, 0, "open", "live").is_none());
         assert!(run_from(&[said("a", vec![Block::Text(String::new())], None)], 0, 0, "preview", "live").is_none());
+        // A thought without words shows only while it lasts.
+        let mut items = [said("a", vec![Block::Thinking(String::new())], None)];
+        assert!(run_from(&items, 0, 0, "preview", "live").is_none());
+        if let Kind::Assistant { live, .. } = &mut items[0].kind {
+            *live = true;
+        }
+        assert_eq!(run_from(&items, 0, 0, "preview", "live").unwrap(), [(0, 0)]);
+        let items = [said("a", vec![Block::Thinking(String::new()), tool("read")], None)];
+        assert_eq!(run_from(&items, 0, 0, "preview", "live").unwrap(), [(0, 1)]);
     }
     #[test]
     fn the_line_names_each_kind_of_work_once() {
