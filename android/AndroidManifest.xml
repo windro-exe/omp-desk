@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="sh.omp.desk">
+	<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+	<uses-permission android:name="android.permission.INTERNET" />
+	<!-- Asked for only when the person taps Scan. -->
+	<uses-permission android:name="android.permission.CAMERA" />
+	<uses-feature android:name="android.hardware.camera" android:required="false" />
+	<!-- Cleartext: the computer has no certificate. What goes over the wire is sealed by the app itself (src/link.ts).
+	     No backup: the pairing key must not leave the phone. -->
+	<application android:label="omp" android:icon="@mipmap/ic_launcher" android:theme="@style/App" android:usesCleartextTraffic="true" android:allowBackup="false" android:hasCode="true">
+		<activity android:name=".Main" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale">
+			<intent-filter>
+				<action android:name="android.intent.action.MAIN" />
+				<category android:name="android.intent.category.LAUNCHER" />
+			</intent-filter>
+			<!-- A pairing link, opened or shared from the camera or a message. -->
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<category android:name="android.intent.category.BROWSABLE" />
+				<data android:scheme="http" android:host="*" android:port="4816" />
+			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.SEND" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<data android:mimeType="text/plain" />
+			</intent-filter>
+		</activity>
+	</application>
+</manifest>

@@ -1,0 +1,246 @@
+//! Formatted replies. `parts` reads Markdown into blocks, `job` sets one run of words, `colour` marks up code.
+use crate::theme::Look;
+use eframe::egui::{Color32, FontFamily, FontId, Stroke, text::{LayoutJob, TextFormat}};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Run {
+    pub text: String,
+    pub bold: bool,
+    pub slant: bool,
+    pub code: bool,
+    pub gone: bool,
+    pub link: Option<String>,
+}
+#[derive(Debug, PartialEq)]
+pub enum Kind {
+    Head(usize, Vec<Run>),
+    Text(Vec<Run>),
+    Code(String, String),
+    /// Rows of cells; the first row is the head.
+    Table(Vec<Vec<Vec<Run>>>),
+    Rule,
+}
+#[derive(Debug, PartialEq)]
+pub struct Part {
+    /// How many lists it stands in, and the sign before it when it begins an entry.
+    pub depth: usize,
+    pub mark: Option<String>,
+    pub quote: bool,
+    pub kind: Kind,
+}
+
+pub fn parts(text: &str) -> Vec<Part> {
+    let mut out: Vec<Part> = vec![];
+    let mut lists: Vec<Option<u64>> = vec![];
+    let (mut mark, mut quote, mut now) = (None::<String>, 0, Run::default());
+    let mut runs: Vec<Run> = vec![];
+    let mut code: Option<(String, String)> = None;
+    let mut table: Vec<Vec<Vec<Run>>> = vec![];
+    macro_rules! put {
+        ($kind:expr) => {{
+            let kind = $kind;
+            out.push(Part { depth: lists.len(), mark: mark.take(), quote: quote > 0, kind })
+        }};
+    }
+    // What stands in a list entry without a paragraph of its own.
+    macro_rules! flush {
+        () => {
+            if !runs.is_empty() {
+                put!(Kind::Text(std::mem::take(&mut runs)))
+            }
+        };
+    }
+    for e in Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS) {
+        let mut say = |t: &str, code: bool| {
+            let run = Run { text: t.into(), code, ..now.clone() };
+            match runs.last_mut() {
+                Some(l) if Run { text: String::new(), ..l.clone() } == (Run { text: String::new(), ..run.clone() }) => l.text += t,
+                _ => runs.push(run),
+            }
+        };
+        match e {
+            Event::Text(t) => match &mut code {
+                Some((_, body)) => *body += &t,
+                None => say(&t, false),
+            },
+            Event::Code(t) => say(&t, true),
+            // Replies are untrusted text: raw HTML is shown, not run.
+            Event::Html(t) | Event::InlineHtml(t) => say(&t, false),
+            Event::SoftBreak => say(" ", false),
+            Event::HardBreak => say("\n", false),
+            Event::Rule => put!(Kind::Rule),
+            Event::TaskListMarker(on) => mark = Some(if on { "☑" } else { "☐" }.into()),
+            Event::Start(tag) => match tag {
+                Tag::Strong => now.bold = true,
+                Tag::Emphasis => now.slant = true,
+                Tag::Strikethrough => now.gone = true,
+                // Loading a remote image would let injected text send data out through its address.
+                Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => now.link = Some(dest_url.to_string()),
+                Tag::List(from) => {
+                    flush!();
+                    lists.push(from);
+                }
+                Tag::Item => mark = Some(match lists.last_mut() {
+                    Some(Some(n)) => { *n += 1; format!("{}.", *n - 1) }
+                    _ => "•".into(),
+                }),
+                Tag::BlockQuote(_) => quote += 1,
+                Tag::CodeBlock(kind) => {
+                    flush!();
+                    let lang = if let CodeBlockKind::Fenced(l) = kind { l.split_whitespace().next().unwrap_or_default().to_string() } else { String::new() };
+                    code = Some((lang, String::new()));
+                }
+                Tag::Table(_) => table.clear(),
+                Tag::TableHead | Tag::TableRow => table.push(vec![]),
+                _ => {}
+            },
+            Event::End(tag) => match tag {
+                TagEnd::Strong => now.bold = false,
+                TagEnd::Emphasis => now.slant = false,
+                TagEnd::Strikethrough => now.gone = false,
+                TagEnd::Link | TagEnd::Image => now.link = None,
+                TagEnd::Paragraph | TagEnd::Item | TagEnd::HtmlBlock => flush!(),
+                TagEnd::List(_) => drop(lists.pop()),
+                TagEnd::BlockQuote(_) => quote -= 1,
+                TagEnd::Heading(l) => put!(Kind::Head(match l { HeadingLevel::H1 => 1, HeadingLevel::H2 => 2, _ => 3 }, std::mem::take(&mut runs))),
+                TagEnd::CodeBlock => {
+                    if let Some((lang, body)) = code.take() {
+                        put!(Kind::Code(lang, body.trim_end_matches('\n').into()));
+                    }
+                }
+                TagEnd::TableCell => {
+                    let cell = std::mem::take(&mut runs);
+                    table.last_mut().into_iter().for_each(|r| r.push(cell.clone()));
+                }
+                TagEnd::Table => put!(Kind::Table(std::mem::take(&mut table))),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    flush!();
+    out
+}
+
+pub const CHIP: f32 = 4.9;
+#[derive(Clone, Copy)]
+pub struct Ink {
+    pub text: Color32,
+    pub size: f32,
+    pub line: f32,
+    /// The family for words that carry no weight of their own.
+    pub face: &'static str,
+}
+pub fn job(runs: &[Run], ink: Ink, look: &Look, width: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    let mut chip = false;
+    for r in runs {
+        // Room for the plate `words` puts under code.
+        let lead = if r.code || chip { CHIP } else { 0.0 };
+        chip = r.code;
+        let family = if r.code { FontFamily::Monospace } else if r.bold { FontFamily::Name("bold".into()) } else if !ink.face.is_empty() { FontFamily::Name(ink.face.into()) } else { FontFamily::Proportional };
+        job.append(&r.text, lead, TextFormat {
+            font_id: FontId::new(if r.code { ink.size * 0.893 } else { ink.size }, family),
+            line_height: Some(ink.line),
+            color: if r.link.is_some() { look.token("mdLink") } else if r.code { look.token("mdCode") } else { ink.text },
+            background: if r.code { look.wash } else { Color32::TRANSPARENT },
+            italics: r.slant,
+            underline: if r.link.is_some() { Stroke::new(1.0, look.token("mdLink").gamma_multiply(0.6)) } else { Stroke::NONE },
+            strikethrough: if r.gone { Stroke::new(1.0, ink.text) } else { Stroke::NONE },
+            ..Default::default()
+        });
+    }
+    job
+}
+
+const WORDS: &str = " abstract and any as assert async await begin break case catch class const continue crate def default defer del delete do done elif else end enum esac except export extends extern false fi final finally fn for from func function global go if impl implements import in instanceof int interface is lambda let loop match mod module move mut namespace new nil none not null of or override package pass private protected pub public raise ref return self select static struct super switch then this throw trait true try type typeof undefined union unless unsafe until use using val var void where while with yield select insert update join group order by create table ";
+/// Which files are read with `#` as the sign of a remark.
+fn hashes(lang: &str) -> bool {
+    matches!(lang, "py" | "python" | "sh" | "bash" | "zsh" | "shell" | "yml" | "yaml" | "toml" | "ini" | "rb" | "ruby" | "ps1" | "powershell" | "dockerfile" | "makefile" | "r" | "pl")
+}
+/// Code with its words, texts, numbers and remarks told apart. Languages without words of their own stay plain.
+pub fn colour(code: &str, lang: &str, look: &Look, size: f32, line: f32, base: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let lang = lang.to_ascii_lowercase();
+    let format = |c: Color32| TextFormat { font_id: FontId::monospace(size), line_height: Some(line), color: c, ..Default::default() };
+    if code.len() > 40_000 || matches!(lang.as_str(), "" | "text" | "txt" | "md" | "markdown" | "log" | "csv") {
+        job.append(code, 0.0, format(base));
+        return job;
+    }
+    let hash = hashes(&lang);
+    let mut rest = code;
+    while let Some(c) = rest.chars().next() {
+        let line_end = || rest.find('\n').unwrap_or(rest.len());
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let (n, color) = if rest.starts_with("//") && !hash || c == '#' && hash || rest.starts_with("--") && lang == "sql" {
+            (line_end(), look.token("syntaxComment"))
+        } else if rest.starts_with("/*") || rest.starts_with("<!--") {
+            let end = if c == '/' { "*/" } else { "-->" };
+            (rest.find(end).map_or(rest.len(), |i| i + end.len()), look.token("syntaxComment"))
+        } else if matches!(c, '"' | '`') || c == '\'' && !(lang == "rust" || lang == "rs") {
+            // A text ends at its own sign, or with the line where it was left open.
+            let mut escaped = false;
+            let end = rest[1..].find(|x| {
+                let ends = !escaped && (x == c || x == '\n' && c != '`');
+                escaped = x == '\\' && !escaped;
+                ends
+            });
+            (end.map_or(rest.len(), |i| i + 1 + usize::from(!rest[i + 1..].starts_with('\n'))), look.token("syntaxString"))
+        } else if c.is_ascii_digit() {
+            (rest.find(|x| !word(x) && x != '.').unwrap_or(rest.len()), look.token("syntaxNumber"))
+        } else if word(c) {
+            let n = rest.find(|x| !word(x)).unwrap_or(rest.len());
+            let w = &rest[..n];
+            let name = if WORDS.contains(&format!(" {w} ")) {
+                Some("syntaxKeyword")
+            } else if rest[n..].starts_with('(') || rest[n..].starts_with("!(") {
+                Some("syntaxFunction")
+            } else if c.is_uppercase() {
+                Some("syntaxType")
+            } else if matches!(lang.as_str(), "json" | "yaml" | "yml" | "toml") && rest[n..].starts_with([':', ' ']) {
+                Some("syntaxVariable")
+            } else {
+                None
+            };
+            (n, name.map_or(base, |t| look.token(t)))
+        } else {
+            (rest.find(|x| word(x) || matches!(x, '"' | '\'' | '`' | '/' | '#' | '<' | '-')).filter(|n| *n > 0).unwrap_or(c.len_utf8()), base)
+        };
+        job.append(&rest[..n], 0.0, format(color));
+        rest = &rest[n..];
+    }
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn words(k: &Kind) -> String {
+        match k {
+            Kind::Head(_, r) | Kind::Text(r) => r.iter().map(|r| r.text.as_str()).collect(),
+            Kind::Table(t) => t.iter().map(|r| r.iter().map(|c| c.iter().map(|r| r.text.as_str()).collect::<String>()).collect::<Vec<_>>().join("|")).collect::<Vec<_>>().join("/"),
+            Kind::Code(l, b) => format!("{l}:{b}"),
+            Kind::Rule => "-".into(),
+        }
+    }
+    #[test]
+    fn reads_what_replies_use() {
+        let got = parts("# Hi\none\ntwo **b** `c` [d](e)\n\n- a\n  1. b\n- [x] c\n\n  more\n\n```rs\nfn x\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n> q\n\n<b>raw</b>\n\n```\nstill open");
+        let flat: Vec<(usize, Option<&str>, bool, String)> = got.iter().map(|p| (p.depth, p.mark.as_deref(), p.quote, words(&p.kind))).collect();
+        let want = [(0, None, false, "Hi"), (0, None, false, "one two b c d"), (1, Some("•"), false, "a"), (2, Some("1."), false, "b"), (1, Some("☑"), false, "c"), (1, None, false, "more"),
+            (0, None, false, "rs:fn x"), (0, None, false, "a|b/1|2"), (0, None, false, "-"), (0, None, true, "q"), (0, None, false, "<b>raw</b>"), (0, None, false, ":still open")];
+        assert_eq!(flat, want.map(|(a, b, c, d)| (a, b, c, d.to_string())).to_vec());
+        let Kind::Text(r) = &got[1].kind else { panic!() };
+        assert!(r.iter().any(|r| r.bold && r.text == "b") && r.iter().any(|r| r.link.as_deref() == Some("e")));
+    }
+    #[test]
+    fn colouring_loses_nothing() {
+        let look = crate::theme::look("", "", &[]);
+        for (code, lang) in [("let a = \"x\\\"y\"; // ü\n/* open", "ts"), ("# hi\nprint('é' + 12.5)\n'open", "py"), ("fn a<'a>(x: &'a str) -> 5 { }", "rust"), ("<a href=\"b\">c</a> <!-- d", "html"), ("--- - -> €", "sql"), ("plain ü", "")] {
+            assert_eq!(colour(code, lang, &look, 12.0, 18.0, Color32::WHITE).text, code);
+        }
+    }
+}

@@ -1,0 +1,69 @@
+import DOMPurify from 'dompurify'
+import hljs from 'highlight.js/lib/common'
+import { marked, type Token } from 'marked'
+import { createMemo, Index } from 'solid-js'
+import { command, spotIn } from './spot'
+import { act, ask, isDesktop } from './store'
+import { copyText } from './ui'
+
+const escape = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+export function highlight(code: string, lang?: string) {
+	// Highlighting very long text blocks the screen for longer than colour is worth.
+	if (code.length > 40_000) return escape(code)
+	return lang && hljs.getLanguage(lang) ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value : escape(code)
+}
+const byExtension: Record<string, string> = { ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript', mjs: 'javascript', py: 'python', rs: 'rust', md: 'markdown', yml: 'yaml', sh: 'bash', ps1: 'bash', html: 'xml', svg: 'xml', cs: 'csharp', h: 'cpp', toml: 'ini', rb: 'ruby', kt: 'kotlin' }
+export const languageOf = (path = '') => {
+	const ext = path.split(/[?#:]/)[0].split('.').pop()!.toLowerCase()
+	return byExtension[ext] ?? ext
+}
+
+marked.use({
+	gfm: true,
+	renderer: {
+		code({ text, lang }) {
+			const name = lang?.split(/\s/)[0] ?? ''
+			// More than one line is for you to go through: a terminal would run them all at once.
+			const runs = isDesktop && /^(ba|z|fi)?sh$|^(shell|console|terminal|cmd|bat|powershell|pwsh|ps1?)$/i.test(name) && command(text)
+			return `<figure class="code"><figcaption><span>${escape(name || 'text')}</span>${runs ? '<button type="button" data-run>Run in terminal</button>' : ''}<button type="button" data-copy>Copy</button></figcaption><pre><code>${highlight(text, name)}</code></pre></figure>`
+		},
+		// Reachable from the keyboard when it names something.
+		codespan({ text }) {
+			const spot = spotIn(text)
+			return `<code${spot && (spot.kind !== 'path' || /[\\/]|\.\w{1,5}$/.test(spot.name)) ? ' tabindex="0"' : ''}>${escape(text)}</code>`
+		},
+		// Replies are untrusted text: raw HTML is shown, not run.
+		html: ({ text }) => escape(text),
+		// Loading a remote image would let injected text send data out through its address.
+		image: ({ href, text }) => `<a href="${escape(href)}">${escape(text || href)}</a>`,
+	},
+})
+
+const render = (raw: string) => DOMPurify.sanitize(marked.parse(raw, { async: false }), { ADD_ATTR: ['data-copy', 'data-run'], FORBID_TAGS: ['style', 'form'] })
+
+export async function followLink(e: MouseEvent) {
+	const el = e.target as HTMLElement
+	const button = el.closest<HTMLElement>('[data-copy]')
+	if (button) {
+		await copyText(button.closest('figure')!.querySelector('code')!.textContent!)
+		button.textContent = 'Copied'
+		setTimeout(() => (button.textContent = 'Copy'), 1200)
+		return
+	}
+	const a = el.closest('a')
+	if (!a) return
+	e.preventDefault()
+	const url = a.getAttribute('href') ?? ''
+	if (!/^https?:/.test(url)) return
+	isDesktop ? act(ask('browse', { url })) : window.open(url, '_blank', 'noopener')
+}
+
+/** Splits into top-level blocks so a streaming reply only redraws the block being written. */
+export function Markdown(p: { text: string; class?: string }) {
+	const blocks = createMemo(() => marked.lexer(p.text).filter((t: Token) => t.type !== 'space').map((t: Token) => t.raw))
+	return (
+		<div class={`md ${p.class ?? ''}`} onClick={followLink}>
+			<Index each={blocks()}>{raw => <div class="md-block" innerHTML={render(raw())} />}</Index>
+		</div>
+	)
+}

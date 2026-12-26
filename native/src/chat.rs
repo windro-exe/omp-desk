@@ -1,0 +1,1070 @@
+//! One conversation: what was said, the steps in between, and what stands beside it.
+use crate::{
+    art,
+    card::{self, Call},
+    convo::{Advice, Block, Item, Kind, Level, Step},
+    desk::{Desk, View},
+    md::Ink,
+    pen::*,
+    theme::Look,
+};
+use base64::Engine;
+use eframe::egui::*;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    f32::consts::TAU,
+    hash::{Hash, Hasher},
+    sync::{Arc, Mutex},
+};
+
+// ---- pictures ----
+
+pub enum Pic {
+    Coming,
+    Lost,
+    Here(TextureHandle),
+}
+pub type Pics = Arc<Mutex<HashMap<String, Pic>>>;
+fn key_of(data: &str) -> String {
+    let mut h = std::hash::DefaultHasher::new();
+    data.hash(&mut h);
+    format!("{:x}", h.finish())
+}
+/// A picture from a message: small until pressed. It is read in the background, once.
+pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, _mime: &str, left: f32, width: f32) {
+    let key = key_of(data);
+    let pics = kit.kept.pics.clone();
+    let mut all = pics.lock().unwrap();
+    if !all.contains_key(&key) {
+        all.insert(key.clone(), Pic::Coming);
+        let (h, ctx, data, pics, key) = (kit.hand.clone(), ui.ctx().clone(), data.to_string(), pics.clone(), key.clone());
+        kit.hand.run(async move {
+            let read = async {
+                let text = if data.starts_with("blob:") { h.ask("blob", json!({ "ref": data })).await.ok()?.as_str()?.to_string() } else { data };
+                tokio::task::spawn_blocking(move || {
+                    let img = image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(text).ok()?).ok()?;
+                    // No screen shows more of it than this.
+                    let img = if img.width().max(img.height()) > 2400 { img.thumbnail(2400, 2400) } else { img }.to_rgba8();
+                    Some(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img))
+                }).await.ok()?
+            };
+            let pic = read.await.map_or(Pic::Lost, |i| Pic::Here(ctx.load_texture(&key, i, TextureOptions::LINEAR)));
+            pics.lock().unwrap().insert(key, pic);
+            ctx.request_repaint();
+            Ok(())
+        });
+    }
+    match &all[&key] {
+        Pic::Here(t) => {
+            let full = format!("pic {key}");
+            let big = kit.is_open(&full, false);
+            let size = t.resolution_vec2();
+            let k = (if big { width } else { width.min(320.0) } / size.x).min(1.0);
+            let (id, r) = ui.allocate_space(vec2(ui.available_width(), size.y * k));
+            let r = Rect::from_min_size(r.min + vec2(left, 0.0), size * k);
+            let res = ui.interact(r, id, Sense::click()).on_hover_cursor(if big { CursorIcon::ZoomOut } else { CursorIcon::ZoomIn });
+            res.widget_info(|| WidgetInfo::labeled(Role::Button, true, if big { "Shrink image" } else { "Enlarge image" }));
+            ui.painter().add(epaint::RectShape::filled(r, 14.0, Color32::WHITE).with_texture(t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
+            if res.clicked() {
+                kit.turn(&full, !big);
+            }
+        }
+        p => {
+            let text = if matches!(p, Pic::Lost) { "Image not available" } else { "Loading the image…" };
+            let (_, r) = ui.allocate_space(vec2(width, 40.0));
+            ui.painter().text(pos2(r.min.x + left, r.center().y), Align2::LEFT_CENTER, text, sans(14.0), kit.look.ink3);
+        }
+    }
+}
+
+// ---- steps ----
+
+/// Tools that show something of their own to follow or answer are never put away.
+fn own(name: &str) -> bool {
+    matches!(name, "task" | "ask") || name.starts_with("vibe_")
+}
+fn is_step(b: Option<&Block>, tools: &str, thinking: &str) -> bool {
+    tools != "open" && match b {
+        Some(Block::Tool { name, .. }) => !own(name),
+        Some(Block::Thinking(_)) => thinking != "open",
+        Some(Block::Text(t)) => t.is_empty(),
+        _ => false,
+    }
+}
+/// The steps from here on, over as many messages as they take: which message, and which of its blocks.
+/// Nothing when this is no step or an earlier one leads.
+fn run_from(items: &[Item], i: usize, b: usize, tools: &str, thinking: &str) -> Option<Vec<(usize, usize)>> {
+    let step = |x: Option<&Block>| is_step(x, tools, thinking);
+    let of = |i: usize| match items.get(i).map(|i| &i.kind) {
+        Some(Kind::Assistant { blocks, error, .. }) => Some((blocks, error.is_some())),
+        _ => None,
+    };
+    let (blocks, _) = of(i)?;
+    let before = match b {
+        0 => i.checked_sub(1).and_then(of).filter(|b| !b.1).and_then(|b| b.0.last()),
+        b => blocks.get(b - 1),
+    };
+    if !step(blocks.get(b)) || step(before) {
+        return None;
+    }
+    let (mut out, mut i, mut b) = (vec![], i, b);
+    while let Some((blocks, failed)) = of(i) {
+        while let Some(x) = blocks.get(b) {
+            if !step(Some(x)) {
+                return Some(out);
+            }
+            if !matches!(x, Block::Text(_)) {
+                out.push((i, b));
+            }
+            b += 1;
+        }
+        if failed {
+            break;
+        }
+        (i, b) = (i + 1, 0);
+    }
+    Some(out)
+}
+fn verb(name: &str, n: usize) -> String {
+    let (v, one, many) = match name {
+        "read" => ("read", "file", "files"),
+        "grep" => ("searched", "time", "times"),
+        "ast_grep" => ("searched code", "time", "times"),
+        "glob" => ("looked for files", "time", "times"),
+        "edit" | "ast_edit" => ("edited", "file", "files"),
+        "bash" => ("ran", "command", "commands"),
+        "write" => ("wrote", "file", "files"),
+        "web_search" => ("searched the web", "time", "times"),
+        "todo" => ("updated the todos", "time", "times"),
+        "eval" => ("ran code", "time", "times"),
+        _ => (name.strip_prefix("mcp__").unwrap_or(name), "time", "times"),
+    };
+    format!("{} {n} {}", v.replace("__", " ").replace('_', " "), if n == 1 { one } else { many })
+}
+
+/// What a row of the transcript needs to know about the rest.
+struct Talk<'a> {
+    v: &'a View,
+    place: Where<'a>,
+    tools: &'a str,
+    thinking: &'a str,
+    last: Option<usize>,
+    w: f32,
+}
+impl Talk<'_> {
+    fn blocks(&self, i: usize) -> (&[Block], bool) {
+        match &self.v.convo.items[i].kind {
+            Kind::Assistant { blocks, live, .. } => (blocks, *live),
+            _ => (&[], false),
+        }
+    }
+    /// The step that is under way, or that shows how the last one went.
+    fn one(&self, ui: &mut Ui, kit: &mut Kit, i: usize, b: usize) {
+        let (blocks, live) = self.blocks(i);
+        match &blocks[b] {
+            Block::Thinking(t) => thinking(ui, kit, &format!("{}:{b}", self.v.convo.items[i].key), t, live && b + 1 == blocks.len(), self.thinking, self.w, self.place),
+            block => {
+                if let Some(c) = Call::of(block, &self.v.convo.tools, &self.v.agents, self.v.busy() && self.last == Some(i)) {
+                    card::tool(ui, kit, c, self.tools, self.w, self.place);
+                }
+            }
+        }
+    }
+}
+
+/// Steps that follow each other, as one. What failed stays in sight, and so do the last command and whatever is going on.
+fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
+    let look = kit.look;
+    let tool = |(i, b): (usize, usize)| if let Block::Tool { id, name, .. } = &t.blocks(i).0[b] { Some((id.as_str(), name.as_str(), t.v.convo.tools.get(id))) } else { None };
+    let last = list.iter().rfind(|s| tool(**s).is_some());
+    let stays = |s: (usize, usize)| match tool(s) {
+        Some((_, name, run)) => card::failed(run) || Some(&s) == last && (name == "bash" || run.is_none_or(|r| r.state != Step::Done)),
+        None => { let (blocks, live) = t.blocks(s.0); live && s.1 + 1 == blocks.len() }
+    };
+    let quiet: Vec<_> = list.iter().copied().filter(|s| tool(*s).is_some() && !stays(*s)).collect();
+    let folds = quiet.len() > 1;
+    if folds {
+        let key = format!("steps {}", tool(quiet[0]).expect("a tool").0);
+        let open = kit.is_open(&key, false);
+        let (_, r) = ui.allocate_space(vec2(t.w, 40.0));
+        let hit = press(ui, r, &key, "Steps");
+        // The dots stand in rows of three, as many as there were steps.
+        let n = quiet.len().min(12);
+        for k in 0..n {
+            let rows = n.div_ceil(3);
+            let (row, col) = (k / 3, k % 3);
+            let in_row = (n - row * 3).min(3);
+            let at = pos2(r.min.x + 14.0 + (col as f32 - (in_row as f32 - 1.0) / 2.0) * 8.0, r.center().y + (row as f32 - (rows as f32 - 1.0) / 2.0) * 8.0);
+            ui.painter().circle_filled(at, 2.5, if hit.hovered() { look.fg } else { look.ink2 });
+        }
+        let mut said: Vec<(&str, usize)> = vec![];
+        let mut ms = 0.0;
+        for s in &quiet {
+            let (_, name, run) = tool(*s).expect("a tool");
+            ms += card::took(run);
+            match said.iter_mut().find(|x| x.0 == name) {
+                Some(x) => x.1 += 1,
+                None => said.push((name, 1)),
+            }
+        }
+        let said = said.iter().map(|(n, k)| verb(n, *k)).collect::<Vec<_>>().join(", ");
+        let y = r.center().y;
+        let x = ui.painter().text(pos2(r.min.x + 40.0, y), Align2::LEFT_CENTER, format!("{} steps", quiet.len()), mid(14.0), look.fg).max.x;
+        let time = if ms > 1000.0 { duration(ms) } else { String::new() };
+        let tw = wide(ui.painter(), &time, sans(12.25));
+        let x = cut(ui.painter(), pos2(x + 10.0, y), &said, sans(14.0), look.ink2, r.max.x - x - tw - 50.0).max.x;
+        ui.painter().text(pos2(x + 10.0, y), Align2::LEFT_CENTER, time, sans(12.25), look.ink3);
+        arrow(ui, pos2(r.max.x - 8.0, y), open, hit.id, look.ink3);
+        if hit.clicked() {
+            kit.turn(&key, !open);
+        }
+        if open {
+            list.iter().filter(|s| !stays(**s)).for_each(|s| t.one(ui, kit, s.0, s.1));
+        }
+    }
+    list.iter().filter(|s| !folds || stays(**s)).for_each(|s| t.one(ui, kit, s.0, s.1));
+}
+
+/// What omp turns over in its head: a question, code, itself, an idea. Its dots keep rearranging themselves.
+pub fn swarm(ui: &Ui, kit: &mut Kit, at: Pos2) {
+    const THOUGHTS: [&str; 4] = [" ### |#   #|    #|  ## |  #  |     |  #  ", "  # #  | #   # |#     #| #   # |  # #  ", " ######|# #  # |  #  # |  #  # | ##  ##", " ### |#   #|#   #| # # | ### |     |  #  "];
+    let dots = |n: usize| {
+        let rows: Vec<&str> = THOUGHTS[n % 4].split('|').collect();
+        let (w, h) = (rows[0].len() as f32, rows.len() as f32);
+        let at: Vec<Vec2> = rows.iter().enumerate().flat_map(|(y, r)| r.bytes().enumerate().filter(|c| c.1 == b'#').map(move |(x, _)| vec2(x as f32 - (w - 1.0) / 2.0, y as f32 - (h - 1.0) / 2.0) * 4.0)).collect();
+        (0..18).map(|i| at[i % at.len()]).collect::<Vec<_>>()
+    };
+    let n = kit.beat() / 1.15;
+    let (a, b) = (dots(n as usize), dots(n as usize + 1));
+    ui.painter().circle_filled(at, 17.0, kit.look.bg);
+    for i in 0..18 {
+        // Each dot leaves a little after the one before it, on a curve of its own.
+        let k = ((n.fract() - 0.42 - i as f32 * 0.009) / 0.42).clamp(0.0, 1.0);
+        let e = k * k * (3.0 - 2.0 * k);
+        let (d, lift) = (b[i] - a[i], (std::f32::consts::PI * e).sin());
+        let away = lift * if i % 2 == 1 { 0.55 } else { -0.55 };
+        ui.painter().circle_filled(at + a[i] + d * e + vec2(-d.y, d.x) * away, 1.55 - lift * 0.5, kit.look.accent);
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode: &str, w: f32, place: Where) {
+    if text.trim().is_empty() && !live {
+        return;
+    }
+    let look = kit.look;
+    let id = format!("card {key}");
+    let open = kit.is_open(&id, mode == "open" || mode == "live" && live);
+    let top = ui.cursor().min;
+    let (_, r) = ui.allocate_space(vec2(w, 36.0));
+    let y = r.center().y;
+    let hit = press(ui, r.with_min_x(r.min.x + 34.0), key, "Thought");
+    card::track(ui, look, r);
+    if live { swarm(ui, kit, pos2(r.min.x + 14.0, y)) } else { card::station(ui, kit, pos2(r.min.x + 14.0, y), false, false) }
+    let x = ui.painter().text(pos2(r.min.x + 40.0, y), Align2::LEFT_CENTER, if live { "Thinking" } else { "Thought" }, sans(14.0), if hit.hovered() || open { look.fg } else { look.ink2 }).max.x;
+    let bare = text.replace("**", "");
+    if !open && !live {
+        cut(ui.painter(), pos2(x + 8.0, y), &bare.trim().lines().next().unwrap_or_default().chars().take(110).collect::<String>(), sans(14.0), look.ink3, r.max.x - x - 40.0);
+    }
+    if hit.hovered() || hit.has_focus() {
+        arrow(ui, pos2(r.max.x - 8.0, y), open, hit.id, look.ink3);
+    }
+    if hit.clicked() {
+        kit.turn(&id, !open);
+    }
+    if !open {
+        return;
+    }
+    let wide = (w - 40.0).min(520.0);
+    if live {
+        // The newest letters are still signs; they settle into words as the thought goes on.
+        let n = bare.chars().count();
+        let from = bare.char_indices().nth(n.saturating_sub(if kit.moving { 18 } else { 0 })).map_or(bare.len(), |c| c.0);
+        let mut job = say(&bare[..from], sans(14.0), 21.0, look.ink2, wide);
+        let t = (kit.beat() * 14.0) as usize;
+        for (i, c) in bare[from..].chars().enumerate() {
+            let set = if "iljtfr.,' ".contains(c) { ".:·" } else { "-=+*/<{%#π" };
+            let mut h = (t * 31 + i * 17) ^ (t >> 2);
+            h = h.wrapping_mul(2654435761) >> 7;
+            let sign = if c == '\n' { '\n' } else if c == ' ' { ' ' } else { set.chars().nth(h % set.chars().count()).unwrap_or('·') };
+            job.append(&sign.to_string(), 0.0, TextFormat { font_id: mono(12.0), line_height: Some(21.0), color: crate::theme::blend(look.ink2, look.accent, i as f32 * 0.05).gamma_multiply(1.0 - i as f32 * 0.03), ..Default::default() });
+        }
+        words(ui, kit, job, 40.0);
+    } else {
+        reply(ui, kit, text, 40.0, wide, card::note_ink(look), place);
+    }
+    ui.add_space(12.0);
+    card::track(ui, look, Rect::from_min_max(pos2(top.x, top.y + 36.0), pos2(top.x + w, ui.cursor().min.y)));
+}
+
+// ---- messages ----
+
+fn text_of(blocks: &[Block]) -> String {
+    blocks.iter().filter_map(|b| if let Block::Text(t) = b { Some(t.as_str()).filter(|t| !t.is_empty()) } else { None }).collect::<Vec<_>>().join("\n\n")
+}
+const MAGIC: [(&str, &str); 5] = [("ultrathink", "Thinks as hard as it can"), ("chillax", "Thinks only briefly"), ("orchestrate", "Hands the work to agents"), ("workflowz", "Runs agents in planned steps"), ("jevify", "Judges a long list in one go")];
+/// Where a word stands that omp acts on, and what it does. Not inside a path or a name.
+pub fn magic(text: &str) -> Vec<(std::ops::Range<usize>, &'static str)> {
+    let mut out: Vec<_> = MAGIC.iter().flat_map(|(w, does)| text.match_indices(w).map(move |(i, _)| (i..i + w.len(), *does))).filter(|(r, _)| {
+        let before = text[..r.start].chars().next_back();
+        let mut after = text[r.end..].chars();
+        let next = after.next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric() || "_/\\.:-".contains(c)) && !next.is_some_and(|c| c.is_ascii_alphanumeric() || "_/\\(:-".contains(c)) && !(next == Some('.') && after.next().is_some_and(|c| c.is_ascii_alphanumeric()))
+    }).collect();
+    out.sort_by_key(|r| r.0.start);
+    out
+}
+/// Whether such a word still does something: each can be switched off in the settings.
+pub fn acts(d: &Desk, word: &str) -> bool {
+    ["enabled", word.replace("workflowz", "workflow").as_str()].iter().all(|k| d.settings[format!("magicKeywords.{k}")]["value"] != false)
+}
+/// What you said, with the words omp acts on marked.
+pub fn said(kit: &mut Kit, text: &str, size: f32, width: f32) -> text::LayoutJob {
+    let look = kit.look;
+    let mut job = say("", sans(size), size * 1.5, look.fg, width);
+    let ink = |c: Color32| TextFormat { font_id: sans(size), line_height: Some(size * 1.5), color: c, ..Default::default() };
+    let mut from = 0;
+    for (r, _) in magic(text) {
+        job.append(&text[from..r.start], 0.0, ink(look.fg));
+        let t = kit.beat();
+        for (i, c) in text[r.clone()].chars().enumerate() {
+            let k = if kit.moving { 0.5 + 0.5 * (t * 3.0 - i as f32 * 0.55).sin() } else { 0.0 };
+            job.append(c.encode_utf8(&mut [0; 4]), 0.0, ink(crate::theme::blend(look.accent_text, look.fg, k)));
+        }
+        from = r.end;
+    }
+    job.append(&text[from..], 0.0, ink(look.fg));
+    job
+}
+
+fn user(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item, blocks: &[Block], room: f32) {
+    let look = kit.look;
+    ui.add_space(if i == 0 { 8.0 } else { 28.0 * room });
+    let most = (t.w * 0.86).min(543.0) - 32.0;
+    let jobs: Vec<(Option<text::LayoutJob>, Option<(&str, &str)>)> = blocks.iter().filter_map(|b| match b {
+        Block::Text(x) => Some((Some(said(kit, x.trim(), 15.4, most)), None)),
+        Block::Image { data, mime } => Some((None, Some((data.as_str(), mime.as_str())))),
+        _ => None,
+    }).collect();
+    let widest = jobs.iter().map(|j| match j {
+        (Some(j), _) => ui.painter().layout_job(j.clone()).size().x,
+        (_, Some((data, _))) => {
+            let key = key_of(data);
+            let all = kit.kept.pics.lock().unwrap();
+            if let Some(Pic::Here(t)) = all.get(&key) { t.resolution_vec2().x.min(if kit.is_open(&format!("pic {key}"), false) { most } else { most.min(320.0) }) } else { 160.0 }
+        }
+        _ => 0.0,
+    }).fold(0.0, f32::max).ceil();
+    let (top, left) = (ui.cursor().min, t.w - widest - 16.0);
+    // The bubble lies under what is in it, and its height is known only then.
+    let under = ui.painter().add(Shape::Noop);
+    ui.add_space(12.0);
+    for (n, (job, pic)) in jobs.into_iter().enumerate() {
+        if n > 0 {
+            ui.add_space(10.0);
+        }
+        if let Some(job) = job {
+            let set = words(ui, kit, job, left);
+            names(ui, kit, &set, t.place);
+        }
+        if let Some((data, mime)) = pic {
+            picture(ui, kit, data, mime, left, widest);
+        }
+    }
+    ui.add_space(12.0);
+    let r = Rect::from_min_max(pos2(top.x + left - 16.0, top.y), pos2(top.x + t.w, ui.cursor().min.y));
+    ui.painter().set(under, epaint::RectShape::filled(r, CornerRadius { nw: 20, ne: 20, sw: 20, se: 6 }, look.lift));
+    let over = ui.rect_contains_pointer(r.with_min_x(r.min.x - 80.0)) || kit.kept.menu.is_some() && kit.is_open(&format!("menu {}", item.key), false);
+    if over {
+        let y = r.max.y - 19.0;
+        let more = button(ui, kit, pos2(r.min.x - 21.0, y), 30.0, "ellipsis", "Message actions");
+        if more.clicked() {
+            let (id, key) = (t.v.id.clone(), item.key.clone());
+            let go = |kind: &'static str| { let (id, key) = (id.clone(), key.clone()); move |h: &crate::desk::Hand, _: &mut Desk, _: &mut Kept| back(h, id, key, kind, None) };
+            kit.menu(more.rect.left_bottom() + vec2(0.0, 4.0), vec![Choice { hint: "new branch".into(), ..choice("undo-2", "Edit from here", go("branch")) }, choice("git-fork", "Fork the session here", go("fork"))]);
+        }
+        copy_button(ui, kit, pos2(r.min.x - 53.0, y), text_of(blocks), "Copy");
+    }
+    ui.add_space(24.0 * room);
+}
+fn copy_button(ui: &Ui, kit: &mut Kit, at: Pos2, text: String, label: &str) {
+    let id = ui.scope_id().with(("copy", at.y as i32));
+    let done = kit.kept.copied.is_some_and(|(i, t)| i == id && kit.now - t < 1.2);
+    if button(ui, kit, at, 30.0, if done { "check" } else { "copy" }, if done { "Copied" } else { label }).clicked() {
+        kit.copy(ui, text, id);
+    }
+}
+/// Leaves a later part of the conversation behind, in the same file or in a copy.
+pub fn back(h: &crate::desk::Hand, view: String, key: String, kind: &'static str, text: Option<String>) {
+    let me = h.clone();
+    h.run(async move {
+        let found = me.item(&view, &key).ok_or("This message is gone")?;
+        let entry = match found.entry {
+            Some(e) => e,
+            // Live messages carry no entry id; the saved file does, under the same role and time.
+            None => {
+                let path = me.path(&view).ok_or("omp has not saved this message yet")?;
+                let r = me.ask("read", json!({ "path": path, "limit": 400 })).await?;
+                r["entries"].as_array().into_iter().flatten().rfind(|e| e["message"]["role"] == "user" && e["message"]["timestamp"].as_f64() == Some(found.at)).and_then(|e| e["id"].as_str()).map(String::from).ok_or("omp has not saved this message yet")?
+            }
+        };
+        let r = me.command(&view, kind, json!({ "entryId": entry })).await?;
+        if r["cancelled"] == true {
+            return Ok(());
+        }
+        me.reload(&view).await?;
+        let was = if let Kind::User(b) = &found.kind { text_of(&b) } else { String::new() };
+        me.with(|d| {
+            if kind == "branch" {
+                d.editor = Some((view, text.or(r["text"].as_str().map(String::from)).unwrap_or(was), crate::desk::Join::Replace));
+            } else {
+                d.toast("Continuing in a copy of this session", Level::Info);
+            }
+        });
+        Ok(())
+    });
+}
+
+fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
+    let Kind::Assistant { blocks, live, model, usage, error, ms, .. } = &item.kind else { return };
+    let look = kit.look;
+    let top = ui.cursor().min;
+    let ink = Ink { text: look.fg, size: 15.4, line: 24.9, face: "" };
+    for (b, block) in blocks.iter().enumerate() {
+        if is_step(Some(block), t.tools, t.thinking) {
+            if let Some(list) = run_from(&t.v.convo.items, i, b, t.tools, t.thinking) {
+                steps(ui, kit, t, &list);
+            }
+            continue;
+        }
+        match block {
+            Block::Text(x) if !x.is_empty() => {
+                ui.add_space(10.0);
+                reply(ui, kit, x, 40.0, (t.w - 40.0).min(692.0), ink, t.place);
+                if *live && b + 1 == blocks.len() {
+                    // Where the next word will stand.
+                    let at = pos2(top.x + 44.0, ui.cursor().min.y + 8.0);
+                    let k = 0.75 + 0.25 * (kit.beat() * 5.0).sin();
+                    ui.painter().circle_filled(at, 3.8 * k, look.accent);
+                    ui.add_space(12.0);
+                }
+                ui.add_space(6.0);
+            }
+            Block::Image { data, mime } => picture(ui, kit, data, mime, 40.0, t.w - 40.0),
+            Block::Text(_) => {}
+            _ => t.one(ui, kit, i, b),
+        }
+    }
+    if let Some(e) = error {
+        note(ui, kit, Level::Error, "", e, t);
+    }
+    let text = text_of(blocks);
+    if !live && !text.is_empty() && !blocks.iter().any(|b| matches!(b, Block::Tool { .. })) {
+        let (_, r) = ui.allocate_space(vec2(t.w, 30.0));
+        // The last reply shows its foot; the others when pointed at.
+        if t.last == Some(i) || ui.rect_contains_pointer(Rect::from_min_max(top, r.max)) {
+            copy_button(ui, kit, pos2(r.min.x + 49.0, r.center().y), text, "Copy reply");
+            let mut foot = vec![model.clone()];
+            foot.extend(usage["output"].as_f64().filter(|n| *n > 0.0).map(|n| format!("{} tokens", compact(n))));
+            foot.extend(usage["cost"]["total"].as_f64().filter(|n| *n > 0.0).map(money));
+            if *ms > 0.0 {
+                foot.push(duration(*ms));
+            }
+            foot.retain(|t| !t.is_empty());
+            cut(ui.painter(), pos2(r.min.x + 68.0, r.center().y), &foot.join(" · "), sans(12.25), look.ink3, t.w - 80.0);
+        }
+    }
+}
+
+fn note(ui: &mut Ui, kit: &mut Kit, level: Level, title: &str, text: &str, t: &Talk) {
+    let look = kit.look;
+    let quiet = level == Level::Quiet;
+    let (icon, color) = match level {
+        Level::Error => ("triangle-alert", look.bad),
+        Level::Warning => ("triangle-alert", look.warn),
+        _ => ("corner-down-right", look.ink2),
+    };
+    ui.add_space(6.0);
+    let left = if quiet { 40.0 } else { 30.0 };
+    if !quiet {
+        art::icon(ui.painter(), icon, ui.cursor().min + vec2(13.0, 10.5), 14.0, color);
+    }
+    if !title.is_empty() {
+        words(ui, kit, say(title, bold(14.0), 21.0, if level == Level::Error { look.bad } else { look.ink2 }, t.w - left), left);
+        ui.add_space(4.0);
+    }
+    let text = strip(text);
+    if level == Level::Info {
+        reply(ui, kit, &text, left, t.w - left, card::note_ink(look), t.place);
+    } else {
+        let set = words(ui, kit, say(&text, sans(14.0), 21.0, if quiet { look.ink3 } else { look.ink2 }, t.w - left), left);
+        names(ui, kit, &set, t.place);
+    }
+    ui.add_space(6.0);
+}
+fn weight(look: &Look, severity: &str) -> (&'static str, Color32) {
+    match severity {
+        "blocker" => ("octagon-alert", look.bad),
+        "concern" => ("triangle-alert", look.warn),
+        "nit" => ("lightbulb", look.ink3),
+        _ => ("info", look.ink3),
+    }
+}
+fn named(a: &Advice) -> (&str, String) {
+    let kind = if a.severity.is_empty() { "note" } else { &a.severity };
+    let mut c = kind.chars();
+    (if a.advisor.is_empty() { "Advisor" } else { &a.advisor }, c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default())
+}
+/// With no room beside the conversation a note is one quiet line until you open it; only a blocker opens itself.
+fn advice(ui: &mut Ui, kit: &mut Kit, key: &str, list: &[&Advice], t: &Talk) {
+    let look = kit.look;
+    for (n, a) in list.iter().enumerate() {
+        let key = format!("note {key} {n}");
+        let open = kit.is_open(&key, a.severity == "blocker");
+        let (icon, color) = weight(look, &a.severity);
+        let (who, kind) = named(a);
+        let (_, r) = ui.allocate_space(vec2(t.w, 34.0));
+        let hit = press(ui, r.with_min_x(r.min.x - 8.0), &key, who);
+        if hit.hovered() {
+            ui.painter().rect_filled(hit.rect, 10.0, look.wash);
+        }
+        let y = r.center().y;
+        art::icon(ui.painter(), icon, pos2(r.min.x + 13.0, y), 15.0, color);
+        let x = ui.painter().text(pos2(r.min.x + 28.0, y), Align2::LEFT_CENTER, who, mid(13.0), look.ink2).max.x;
+        let x = ui.painter().text(pos2(x + 8.0, y), Align2::LEFT_CENTER, kind, sans(13.0), color).max.x;
+        if !open {
+            cut(ui.painter(), pos2(x + 8.0, y), &a.note.replace(['*', '`'], ""), sans(13.0), look.ink3, r.max.x - x - 40.0);
+        }
+        arrow(ui, pos2(r.max.x - 14.0, y), open, hit.id, look.ink3);
+        if hit.clicked() {
+            kit.turn(&key, !open);
+        }
+        if open {
+            let top = ui.cursor().min;
+            ui.add_space(2.0);
+            reply(ui, kit, &a.note, 40.0, (t.w - 40.0).min(510.0), Ink { text: look.ink2, size: 13.3, line: 20.0, face: "" }, t.place);
+            ui.painter().vline(top.x + 12.5, top.y..=ui.cursor().min.y, Stroke::new(1.0, color.gamma_multiply(0.55)));
+            ui.add_space(12.0);
+        }
+    }
+}
+/// A note beside the conversation, with a line of dots in the colour of its weight. How tall it came out comes back.
+fn beside(ui: &mut Ui, kit: &mut Kit, key: &str, a: &Advice, at: Pos2, w: f32, place: Where) -> f32 {
+    let look = kit.look;
+    let (icon, color) = weight(look, &a.severity);
+    let (who, kind) = named(a);
+    let open = kit.is_open(key, a.severity == "blocker");
+    let mut c = ui.new_child(UiBuilder::new().id_salt(key).max_rect(Rect::from_min_size(at + vec2(14.0, 0.0), vec2(w - 14.0, 4000.0))));
+    c.spacing_mut().item_spacing.y = 0.0;
+    let (_, r) = c.allocate_space(vec2(w - 14.0, 24.0));
+    let x = c.painter().text(r.left_center(), Align2::LEFT_CENTER, who, mid(13.0), look.ink2).max.x;
+    art::icon(c.painter(), icon, pos2(x + 18.0, r.center().y), 15.0, color);
+    c.painter().text(pos2(x + 31.0, r.center().y), Align2::LEFT_CENTER, kind, sans(13.0), color);
+    let from = c.cursor().min.y;
+    const FOLD: f32 = 5.0 * 20.0;
+    let clip = c.clip_rect();
+    if !open {
+        c.set_clip_rect(clip.intersect(Rect::from_min_size(pos2(at.x, from), vec2(w, FOLD))));
+    }
+    reply(&mut c, kit, &a.note, 0.0, w - 14.0, Ink { text: look.ink2, size: 13.0, line: 20.0, face: "" }, place);
+    c.set_clip_rect(clip);
+    let full = c.cursor().min.y - from;
+    let mut end = from + if open { full } else { full.min(FOLD) };
+    if full > FOLD + 4.0 {
+        if link(&c, kit, pos2(at.x + 14.0, end + 15.0), if open { "Less" } else { "Read on" }, look.accent_text).clicked() {
+            kit.turn(key, !open);
+        }
+        end += 30.0;
+    }
+    let mut y = at.y + 7.0;
+    while y < end - 4.0 {
+        ui.painter().circle_filled(pos2(at.x + 1.5, y), 1.1, color);
+        y += 6.0;
+    }
+    end - at.y
+}
+
+fn fold(ui: &mut Ui, kit: &mut Kit, key: &str, title: &str, text: &str, t: &Talk) {
+    let look = kit.look;
+    let id = format!("fold {key}");
+    let open = kit.is_open(&id, false);
+    let (_, r) = ui.allocate_space(vec2(t.w, 36.0));
+    let hit = press(ui, r, &id, title);
+    let color = if hit.hovered() { look.fg } else { look.ink3 };
+    arrow(ui, pos2(r.min.x + 12.0, r.center().y), open, hit.id, color);
+    cut(ui.painter(), pos2(r.min.x + 27.0, r.center().y), title, sans(14.0), color, t.w - 40.0);
+    if hit.clicked() {
+        kit.turn(&id, !open);
+    }
+    if open {
+        ui.add_space(2.0);
+        reply(ui, kit, text, 27.0, t.w - 27.0, card::note_ink(look), t.place);
+        ui.add_space(12.0);
+    }
+}
+
+// ---- the transcript ----
+
+#[derive(Default)]
+pub struct Scroll {
+    /// The end is in sight, with some leeway so that folding does not make it flicker.
+    pub end: bool,
+    /// Follows what is new.
+    stuck: bool,
+    of: String,
+    sent: usize,
+    /// The turn looked back to.
+    pub back: Option<usize>,
+    was_back: Option<usize>,
+    /// How tall everything was before older messages came in on top.
+    older: Option<(usize, f32)>,
+    /// How much the stage beside the conversation covers, from its lower end up.
+    pub over: f32,
+}
+
+pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll, area: Rect, x: f32, w: f32, side: f32) {
+    let look = kit.look;
+    let p = &d.prefs;
+    let place = Where { cwd: &v.cwd, view: &v.id, explorer: &d.explorer, git: &v.git };
+    let items = &v.convo.items;
+    let t = Talk { v, place, tools: &p.tools, thinking: &p.thinking, last: items.iter().rposition(|i| matches!(i.kind, Kind::Assistant { .. })), w };
+    let room = match p.density.as_str() { "compact" => 0.72, "roomy" => 1.34, _ => 1.0 };
+    let roomy = side >= 230.0;
+    if s.of != v.id {
+        *s = Scroll { end: true, stuck: true, of: v.id.clone(), over: s.over, ..Scroll::default() };
+    }
+    if v.sending.len() > s.sent {
+        (s.stuck, s.back) = (true, None);
+    }
+    s.sent = v.sending.len();
+    let users: Vec<usize> = items.iter().enumerate().filter(|i| matches!(i.1.kind, Kind::User(_))).map(|i| i.0).collect();
+    let cut_at = s.back.and_then(|b| users.get(b + 1)).copied();
+    let goal = (s.back != s.was_back).then(|| s.back.and_then(|b| users.get(b))).flatten().copied();
+    s.was_back = s.back;
+
+    let mut child = ui.new_child(UiBuilder::new().id_salt(("talk", &v.id)).max_rect(area));
+    child.set_clip_rect(area);
+    let mut scroll = ScrollArea::vertical().id_salt("talk").auto_shrink(false).stick_to_bottom(s.stuck && s.back.is_none());
+    let count = items.len();
+    if let Some((n, tall)) = s.older.filter(|o| count > o.0) {
+        // Older messages came in above: what you read stays where it was.
+        let extra: f32 = items[..count - n].iter().map(|i| kit.kept.tall.get(&i.key).map_or(0.0, |t| t.1)).sum();
+        if extra > 0.0 {
+            scroll = scroll.vertical_scroll_offset(tall + extra);
+            s.older = None;
+        }
+    }
+    let out = scroll.show(&mut child, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let whole = ui.max_rect();
+        let mut notes: Vec<(usize, f32, f32)> = vec![];
+        ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_size(pos2(x, whole.min.y), vec2(w, f32::INFINITY))), |ui| {
+            ui.set_width(w);
+            ui.add_space(16.0);
+            if v.loading {
+                let (_, r) = ui.allocate_space(vec2(w, 40.0));
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, if items.is_empty() { "Opening the session…" } else { "Loading earlier messages…" }, sans(14.0), look.ink3);
+            }
+            let sight = ui.clip_rect().expand(400.0);
+            for (i, item) in items.iter().enumerate() {
+                let top = ui.cursor().min.y;
+                let mut h = std::hash::DefaultHasher::new();
+                (item.rev, w as i32, kit.kept.turns, roomy, (room * 100.0) as i32, t.last == Some(i), &p.tools, &p.thinking, v.busy()).hash(&mut h);
+                if let Kind::Assistant { blocks, live, .. } = &item.kind {
+                    live.hash(&mut h);
+                    // What stands in this row may belong to the messages after it.
+                    let mut j = i;
+                    let mut more: Option<&Vec<Block>> = Some(blocks);
+                    while let Some(blocks) = more {
+                        for b in blocks {
+                            if let Block::Tool { id, .. } = b {
+                                v.convo.tools.get(id).map(|r| r.rev).hash(&mut h);
+                            }
+                        }
+                        j += 1;
+                        more = match items.get(j) {
+                            Some(Item { kind: Kind::Assistant { blocks, .. }, rev, .. }) if blocks.iter().all(|b| is_step(Some(b), &p.tools, &p.thinking)) => { rev.hash(&mut h); Some(blocks) }
+                            _ => None,
+                        };
+                    }
+                }
+                let stamp = h.finish();
+                let known = kit.kept.tall.get(&item.key).filter(|k| k.0 == stamp).map(|k| k.1);
+                // Out of sight and unchanged: only its height counts.
+                if let Some(tall) = known.filter(|t| (top + t < sight.min.y || top > sight.max.y) && goal != Some(i)) {
+                    ui.allocate_space(vec2(w, tall));
+                } else {
+                    let later = cut_at.is_some_and(|c| i >= c);
+                    ui.push_id(&item.key, |ui| {
+                        if later {
+                            ui.set_opacity(0.16);
+                            ui.disable();
+                        }
+                        match &item.kind {
+                            Kind::User(b) => user(ui, kit, &t, i, item, b, room),
+                            Kind::Assistant { .. } => assistant(ui, kit, &t, i, item),
+                            Kind::Note { level, title, text } => note(ui, kit, *level, title, text, &t),
+                            Kind::Fold { title, text } => fold(ui, kit, &item.key, title, text, &t),
+                            Kind::Shell { command, output, code } => {
+                                let open = kit.is_open(&format!("card {}", item.key), true);
+                                card::command(ui, kit, card::Command { id: &item.key, line: command, text: output.clone(), going: false, stopped: false, behind: false, failed: code.is_some_and(|c| c != 0), code: *code, ms: 0.0, mine: true, open }, w, place);
+                            }
+                            Kind::Reports(list) => {
+                                for r in list {
+                                    ui.add_space(12.0);
+                                    let at = ui.cursor().min;
+                                    art::island(ui.painter(), at + vec2(14.0, 14.0), 28.0, &r.who, if r.ok { look.ink2 } else { look.bad }, None);
+                                    let (_, row) = ui.allocate_space(vec2(w, 28.0));
+                                    let end = ui.painter().text(pos2(row.min.x + 40.0, row.center().y), Align2::LEFT_CENTER, &r.who, mid(14.0), look.fg).max.x;
+                                    ui.painter().text(pos2(end + 8.0, row.center().y), Align2::LEFT_CENTER, if r.ok { "reports back" } else { "did not finish" }, sans(12.25), look.ink3);
+                                    reply(ui, kit, &r.text, 40.0, (w - 40.0).min(560.0), card::note_ink(look), place);
+                                    ui.add_space(12.0);
+                                }
+                            }
+                            Kind::Advice(_) => {
+                                // Notes that came one after the other stand together, with the first.
+                                if !(i > 0 && matches!(items[i - 1].kind, Kind::Advice(_))) && !roomy {
+                                    advice(ui, kit, &item.key, &group(items, i), &t);
+                                }
+                            }
+                        }
+                    });
+                    if goal == Some(i) {
+                        ui.scroll_to_rect(Rect::from_min_size(pos2(x, top), vec2(w, area.height() - 40.0)), Some(Align::TOP));
+                    }
+                    kit.kept.tall.insert(item.key.clone(), (stamp, ui.cursor().min.y - top));
+                }
+                if roomy && matches!(item.kind, Kind::Advice(_)) && !(i > 0 && matches!(items[i - 1].kind, Kind::Advice(_))) {
+                    notes.push((i, top, ui.cursor().min.y));
+                }
+            }
+            for text in &v.sending {
+                ui.add_space(if items.is_empty() { 8.0 } else { 28.0 * room });
+                let job = said(kit, text.trim(), 15.4, (w * 0.86).min(543.0) - 32.0);
+                let g = ui.painter().layout_job(job);
+                let (_, r) = ui.allocate_space(vec2(w, g.size().y + 24.0));
+                let b = r.with_min_x(r.max.x - g.size().x - 32.0);
+                ui.painter().rect_filled(b, CornerRadius { nw: 20, ne: 20, sw: 20, se: 6 }, look.lift.gamma_multiply(0.7));
+                ui.painter().galley_with_override_text_color(b.min + vec2(16.0, 12.0), g, look.ink3);
+                ui.add_space(24.0 * room);
+            }
+            // A step or a thought that moves by itself already says that omp is working.
+            let shows = t.last.is_some_and(|l| l + 1 == items.len() && matches!(&items[l].kind, Kind::Assistant { blocks, live, .. } if blocks.last().is_some_and(|b| match b {
+                Block::Tool { id, .. } => v.convo.tools.get(id).is_none_or(|r| matches!(r.state, Step::Running | Step::Waiting)),
+                Block::Image { .. } => false,
+                _ => *live,
+            })));
+            if (v.busy() || !v.activity.is_empty()) && v.asks.is_empty() && !shows {
+                let (_, r) = ui.allocate_space(vec2(w, 42.0));
+                swarm(ui, kit, pos2(r.min.x + 14.0, r.center().y));
+                let does = if v.starting { "Starting omp" } else if v.activity.is_empty() { "Working" } else { &v.activity };
+                let end = cut(ui.painter(), pos2(r.min.x + 40.0, r.center().y), does, sans(14.0), look.ink2, w - 140.0).max.x;
+                let ms = crate::convo::now_ms() - v.since;
+                if v.since > 0.0 && ms > 3000.0 {
+                    ui.painter().text(pos2(end + 10.0, r.center().y), Align2::LEFT_CENTER, duration((ms / 1000.0).floor() * 1000.0).replace(".0", ""), sans(12.25), look.ink3);
+                }
+            }
+            ui.add_space(32.0);
+        });
+
+        // Notes stand level with what they are about, below the note before them, and may rise a little to stay clear of the stage.
+        let (nx, nw) = (x + w + 24.0 + 34.0, (side - 52.0).min(300.0));
+        let mut last = f32::NEG_INFINITY;
+        let floor = area.max.y - s.over - 22.0;
+        for (i, top, end) in notes {
+            let list = group(items, i);
+            let key = format!("beside {}", items[i].key);
+            let tall = kit.kept.tall.get(&key).map_or(120.0, |t| t.1);
+            let at = (end - tall).max(last + 18.0);
+            let from = (at - 260.0).max(last + 18.0);
+            let y = at.min(floor - tall).max(from);
+            last = at + tall;
+            let _ = top;
+            if !(y - 40.0..y + tall + 40.0).contains(&ui.clip_rect().min.y) && !ui.clip_rect().y_range().intersects(Rangef::new(y, y + tall)) {
+                continue;
+            }
+            let mut yy = y;
+            for (n, a) in list.iter().enumerate() {
+                yy += beside(ui, kit, &format!("{key} {n}"), a, pos2(nx, yy), nw, place) + 18.0;
+            }
+            kit.kept.tall.insert(key, (0, yy - 18.0 - y));
+        }
+    });
+    let (offset, most) = (out.state.clamped_offset().y, (out.content_size.y - out.inner_rect.height()).max(0.0));
+    let left = most - offset;
+    let moved = ui.input(|i| i.smooth_scroll_delta().y > 0.0 || i.pointer.primary_down());
+    if left < 24.0 {
+        (s.end, s.stuck) = (true, true);
+    } else if moved || s.back.is_some() {
+        s.stuck = false;
+        s.end = s.end && left <= 320.0;
+    }
+    if offset < 400.0 && v.more && !v.loading && !items.is_empty() {
+        s.older = Some((count, offset));
+        let (h, id) = (kit.hand.clone(), v.id.clone());
+        kit.later(move |_, _, _| { let me = h.clone(); h.run(async move { me.load_older(&id).await }) });
+    }
+    // The text fades out at both ends.
+    fade(ui.painter(), Rect::from_min_size(area.min, vec2(area.width() - 12.0, 18.0)), look.bg, false);
+    fade(ui.painter(), Rect::from_min_max(pos2(area.min.x, area.max.y - 22.0), pos2(area.max.x - 12.0, area.max.y)), look.bg, true);
+    if !s.stuck && s.back.is_none() && left > 60.0 {
+        let r = Rect::from_center_size(pos2(x + w / 2.0, area.max.y - 31.0), Vec2::splat(38.0));
+        let hit = press(ui, r, "to-end", "Jump to the latest message");
+        let p = ui.painter();
+        p.add(epaint::Shadow { offset: [0, 6], blur: 22, spread: 0, color: Color32::from_black_alpha(100) }.as_shape(r, 19.0));
+        p.circle_filled(r.center(), 19.0, look.lift2);
+        art::icon(p, "arrow-down", r.center(), 17.0, if hit.hovered() { look.accent_text } else { look.fg });
+        if hit.clicked() {
+            (s.stuck, s.end) = (true, true);
+        }
+    }
+}
+fn group(items: &[Item], from: usize) -> Vec<&Advice> {
+    items[from..].iter().map_while(|i| if let Kind::Advice(l) = &i.kind { Some(l) } else { None }).flatten().collect()
+}
+pub fn fade(p: &Painter, r: Rect, c: Color32, down: bool) {
+    let mut m = Mesh::default();
+    let (a, b) = if down { (Color32::TRANSPARENT, c) } else { (c, Color32::TRANSPARENT) };
+    for (at, c) in [(r.left_top(), a), (r.right_top(), a), (r.left_bottom(), b), (r.right_bottom(), b)] {
+        m.colored_vertex(at, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(1, 2, 3);
+    p.add(m);
+}
+
+// ---- the todos ----
+
+#[derive(Default)]
+pub struct Drum {
+    by: i64,
+    sum: f32,
+    now: usize,
+}
+/// The todos on a drum. It turns to the next one as each is done; the wheel turns it to look around. Its height comes back.
+pub fn drum(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Drum, bottom: f32, x: f32, w: f32, end: bool) -> f32 {
+    let look = kit.look;
+    let tasks: Vec<&Value> = v.todos.iter().flat_map(|p| p["tasks"].as_array().into_iter().flatten()).filter(|t| t["status"] != "abandoned").collect();
+    let done = tasks.iter().filter(|t| t["status"] == "completed").count();
+    if tasks.is_empty() || kit.kept.panel == Some("todos") || done == tasks.len() && !v.busy() {
+        return 0.0;
+    }
+    let now = tasks.iter().position(|t| t["status"] == "in_progress").or_else(|| tasks.iter().position(|t| t["status"] != "completed")).unwrap_or(tasks.len() - 1);
+    if s.now != now {
+        (s.now, s.by) = (now, 0);
+    }
+    let ctx = ui.ctx().clone();
+    let slim = ctx.animate_bool_with_time(Id::unique(("drum slim", &v.id)), !end, if kit.moving { 0.35 } else { 0.0 });
+    let tall = 92.0 - 52.0 * slim;
+    let r = Rect::from_min_size(pos2(x, bottom - tall), vec2(w, tall));
+    let hit = press(ui, r, "drum", &format!("{done} of {} done", tasks.len()));
+    if hit.hovered() {
+        s.sum -= ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta).y);
+        if s.sum.abs() > 40.0 {
+            s.by += s.sum.signum() as i64;
+            s.sum = 0.0;
+        }
+    } else {
+        s.by = 0;
+    }
+    if hit.has_focus() {
+        ui.input(|i| s.by += i64::from(i.key_pressed(Key::ArrowDown)) - i64::from(i.key_pressed(Key::ArrowUp)));
+    }
+    let at = (now as i64 + s.by).clamp(0, tasks.len() as i64 - 1);
+    s.by = at - now as i64;
+    let turn = ctx.animate_value_with_time(Id::unique(("drum turn", &v.id)), at as f32, if kit.moving { 0.6 } else { 0.0 });
+    let part = done as f32 / tasks.len() as f32;
+    let y = r.center().y;
+    let full = done == tasks.len();
+    art::moon(ui.painter(), pos2(x + 35.0, y), 46.0 - 20.0 * slim, ctx.animate_value_with_time(Id::unique(("drum moon", &v.id)), part, 0.5), look.ink3.gamma_multiply(0.6), if full { look.good } else { look.accent });
+    let count = if full { "All done".into() } else { format!("{done} of {}", tasks.len()) };
+    let count_w = ui.painter().text(pos2(r.max.x - 14.0, y), Align2::RIGHT_CENTER, count, sans(12.25), look.ink3).width();
+    let left = x + 76.0;
+    let room = r.max.x - 14.0 - count_w - 18.0 - left;
+    let p = ui.painter().with_clip_rect(r);
+    for (i, t) in tasks.iter().enumerate() {
+        let far = i as f32 - turn;
+        if far.abs() > 1.6 {
+            continue;
+        }
+        // The names lie on a round of 64 px; what turns away grows flatter and fainter.
+        let a = far * 25f32.to_radians();
+        let near = (1.0 - far.abs()).clamp(0.0, 1.0);
+        let fade = if far.abs() > 1.0 { (1.6 - far.abs()) / 0.6 } else { 1.0 } * if slim > 0.0 { near.max(1.0 - slim) } else { 1.0 };
+        let c = crate::theme::blend(look.ink3, look.fg, near).gamma_multiply(fade * (0.45 + 0.55 * near.max(0.2)));
+        let yy = y + a.sin() * 72.0;
+        let on = i as i64 == at;
+        let text = cut(&p, pos2(left, yy), t["content"].as_str().unwrap_or_default(), if on { mid(16.0) } else { sans(14.0) }, c, room);
+        if t["status"] == "completed" {
+            let mut q = text.min.x + 2.5;
+            while q < text.max.x {
+                p.circle_filled(pos2(q, yy), 1.0, c);
+                q += 5.0;
+            }
+        }
+    }
+    let open = kit.is_open("drum", false);
+    if hit.clicked() {
+        kit.turn("drum", !open);
+    }
+    if open {
+        let tall = kit.kept.tall.get("drum pop").map_or(200.0, |t| t.1);
+        let high = tall.min(ctx.content_rect().height() * 0.46);
+        let r = Rect::from_min_size(pos2(x, r.min.y - high - 28.0), vec2(w, high + 28.0));
+        Area::new(Id::unique(("drum pop", &v.id))).order(Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
+            ui.painter().add(epaint::Shadow { offset: [0, 10], blur: 34, spread: 0, color: Color32::from_black_alpha(110) }.as_shape(r, 16.0));
+            ui.painter().rect_filled(r, 16.0, look.lift2);
+            let mut c = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(16.0, 14.0))));
+            c.spacing_mut().item_spacing.y = 0.0;
+            let out = ScrollArea::vertical().max_height(high).show(&mut c, |ui| card::todos(ui, look, &v.todos, 0.0, w - 32.0));
+            kit.kept.tall.insert("drum pop".into(), (0, out.content_size.y));
+            ui.allocate_rect(r, Sense::hover());
+        });
+        if ctx.input(|i| i.key_pressed(Key::Escape) || i.pointer.any_pressed() && !i.pointer.interact_pos().is_some_and(|q| r.contains(q) || hit.rect.contains(q))) {
+            kit.turn("drum", false);
+        }
+    }
+    tall
+}
+
+/// Dots drift round omp's mark, and every worker it sends out draws some of them into a thread. Work runs down the
+/// thread as a swell, a report runs back up.
+#[derive(Default)]
+pub struct Stage {
+    dots: Vec<[f32; 4]>,
+    news: HashMap<String, (bool, f64, f64)>,
+}
+pub fn stage(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Stage, r: Rect) -> f32 {
+    let look = kit.look;
+    let mut crew: Vec<&Value> = v.agents.values().filter(|a| crate::desk::tier(a).is_some()).collect();
+    crew.sort_by_key(|a| a["index"].as_i64());
+    let id = |a: &Value| a["id"].as_str().unwrap_or_default().to_string();
+    let t = kit.beat();
+    art::lettering(ui.painter(), r.min + vec2(12.0, 8.0), "vibe", 24.0, look.accent_text, 9.0);
+    let leave = link(ui, kit, pos2(r.max.x - 48.0, r.min.y + 20.0), "Leave", look.accent_text);
+    if leave.clicked() {
+        let (h, id) = (kit.hand.clone(), v.id.clone());
+        kit.later(move |_, _, _| { let me = h.clone(); h.run(async move { me.prompt(&id, "/vibe", vec![], None).await }) });
+    }
+    let from = pos2(r.center().x, r.min.y + 28.0);
+    let k = 24.0 / 28.5;
+    let glow = if v.busy() || !v.asks.is_empty() { 0.5 - 0.5 * (t * 3.4).cos() } else { 0.0 };
+    art::lettering(ui.painter(), pos2(from.x - 8.0 * k - 2.0, from.y - 12.0 * k - 3.0), "π", 24.0, crate::theme::blend(look.fg, look.accent, glow), 9.0);
+    // Two to a row where the room is narrow.
+    let per = ((r.width() / 116.0) as usize).clamp(1, crew.len().max(1));
+    let cell = (r.width() / per as f32).min(190.0);
+    let mut ends = vec![];
+    let mut over = None;
+    let mut low = from.y + 58.0;
+    for (n, a) in crew.iter().enumerate() {
+        let (row, col) = (n / per, n % per);
+        let here = (crew.len() - row * per).min(per);
+        let mid = pos2(r.center().x + (col as f32 - (here as f32 - 1.0) / 2.0) * cell, from.y + 58.0 + row as f32 * 108.0);
+        let name = id(a);
+        let hit = press(ui, Rect::from_center_size(mid + vec2(0.0, 47.0), vec2(cell - 4.0, 94.0)), ("worker", &name), &name);
+        let (live, failed) = (card::running(a), a["status"].as_str().is_some_and(|s| ["fail", "abort", "error"].iter().any(|w| s.contains(w))));
+        let color = if live { look.accent } else if failed { look.bad } else { look.ink2 };
+        art::island(ui.painter(), mid + vec2(0.0, 23.0 - if hit.hovered() { 3.0 } else { 0.0 }), if hit.hovered() { 42.0 } else { 38.0 }, &name, color, live.then_some(t));
+        let g = &a["progress"];
+        let does = if live { ["currentToolIntent", "lastIntent", "currentTool"].iter().find_map(|k| g[k].as_str().filter(|t| !t.is_empty())).unwrap_or("Working") } else if failed { "Stopped" } else { "Ready for more" };
+        for (y, text, font, c) in [(57.0, name.as_str(), mid_font(), look.fg), (76.0, does, sans(12.25), look.ink2)] {
+            let w = wide(ui.painter(), text, font.clone()).min(cell - 14.0);
+            cut(ui.painter(), mid + vec2(-w / 2.0, y), text, font, c, cell - 12.0);
+        }
+        if hit.hovered() {
+            over = Some(n);
+        }
+        if hit.clicked() {
+            kit.kept.panel = Some("agents");
+            kit.kept.agent = name.clone();
+        }
+        let news = s.news.entry(name).or_insert((live, if live { kit.now } else { -9.0 }, -9.0));
+        if news.0 != live {
+            news.0 = live;
+            if live { news.1 = kit.now } else { news.2 = kit.now }
+        }
+        ends.push((mid + vec2(0.0, 3.0), *news));
+        low = low.max(mid.y + 94.0);
+    }
+    if crew.is_empty() {
+        let g = ui.painter().layout_job(text::LayoutJob { halign: Align::Center, ..say("Say what you want. omp sends out workers and checks what they bring back.", sans(14.0), 21.0, look.ink2, r.width().min(320.0) - 24.0) });
+        ui.painter().galley(pos2(r.center().x, from.y + 54.0), g.clone(), look.ink2);
+        low = from.y + 54.0 + g.size().y + 14.0;
+    }
+    const N: usize = 132;
+    let swell = |d: f32, wide: f32| (-(d / wide).powi(2)).exp();
+    let room = if ends.is_empty() { 0 } else { (N - 28) / ends.len() };
+    // A thread takes as many dots as its length needs, and some always stay with omp.
+    let needs: Vec<usize> = ends.iter().map(|e| (((e.0 - from - vec2(0.0, 22.0)).length() / 7.0).round() as usize).clamp(4, room.max(4))).collect();
+    let loose = N.saturating_sub(needs.iter().sum()).max(1);
+    s.dots.resize(N, [f32::NAN, 0.0, 0.0, 0.0]);
+    let dt = ui.input(|i| i.unstable_dt).min(0.06);
+    let (mut k, mut step) = (0, 0);
+    for i in 0..N {
+        while k < ends.len() && step >= needs[k] {
+            (k, step) = (k + 1, 0);
+        }
+        let (at, size, lit) = if let Some((end, (live, sent, back))) = ends.get(k) {
+            let u = (step as f32 + 0.5) / needs[k] as f32;
+            step += 1;
+            let (y0, v) = (from.y + 22.0, 1.0 - u);
+            let mid = (y0 + end.y) / 2.0;
+            let x = (v.powi(3) + 3.0 * v * v * u) * from.x + (3.0 * v * u * u + u.powi(3)) * end.x;
+            let y = v.powi(3) * y0 + (3.0 * v * v * u + 3.0 * v * u * u) * mid + u.powi(3) * end.y;
+            let flow = if *live { swell((u - t * 0.42 - k as f32 * 0.31).rem_euclid(1.0) - 0.5, 0.16) * 0.55 } else { 0.0 };
+            let down = swell(u - ((kit.now - sent) / 0.8).min(99.0) as f32, 0.13);
+            let up = swell(v - ((kit.now - back) / 0.8).min(99.0) as f32, 0.13);
+            let lit = flow.max(down).max(up).min(1.0);
+            (pos2(x, y), 1.05 + lit * 1.5 + if over == Some(k) { 0.5 } else { 0.0 }, lit)
+        } else {
+            // Three flat rings round omp: what is in front is larger than what is behind.
+            let ring = (i % 3) as f32;
+            let alone = ends.is_empty();
+            let wide = if alone { (r.width() * 0.42).min(58.0 + ring * 34.0) } else { 27.0 + ring * 7.0 };
+            let a = i as f32 / loose as f32 * TAU + t * (0.42 - ring * 0.1);
+            let near = a.sin() * 0.5 + 0.5;
+            let lit = swell((t * 0.24 - ring * 0.12).rem_euclid(1.0) * 2.4 - 0.6 - near, 0.3) * if alone { 0.8 } else { 0.25 };
+            (from + vec2(a.cos() * wide, a.sin() * if alone { 14.0 + ring * 8.0 } else { wide * 0.5 }), 0.55 + near * 0.95 + lit * 0.7, lit)
+        };
+        let q = &mut s.dots[i];
+        if q[0].is_nan() || !kit.moving {
+            *q = [at.x, at.y, size, lit];
+        }
+        let go = 1.0 - (-dt * (5.0 + ((i * 7) % 11) as f32 * 0.45)).exp();
+        q[0] += (at.x - q[0]) * go;
+        q[1] += (at.y - q[1]) * go;
+        q[2] += (size - q[2]) * (dt * 16.0).min(1.0);
+        q[3] += (lit - q[3]) * (dt * 16.0).min(1.0);
+        ui.painter().circle_filled(pos2(q[0], q[1]), q[2], if q[3] > 0.3 { look.accent } else { look.fg }.gamma_multiply((0.2 + q[2] * 0.17 + q[3] * 0.4).min(1.0)));
+    }
+    low - r.min.y
+}
+fn mid_font() -> FontId {
+    mid(14.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn said(key: &str, blocks: Vec<Block>, error: Option<String>) -> Item {
+        Item { key: key.into(), entry: None, at: 0.0, rev: 0, kind: Kind::Assistant { blocks, live: false, model: String::new(), provider: String::new(), usage: Value::Null, error, ms: 0.0 } }
+    }
+    fn tool(name: &str) -> Block {
+        Block::Tool { id: name.into(), name: name.into(), args: Value::Null, raw: String::new() }
+    }
+    #[test]
+    fn steps_are_gathered_over_messages() {
+        let items = [said("a", vec![Block::Text("hi".into()), tool("read"), tool("grep")], None), said("b", vec![Block::Thinking("x".into()), tool("bash")], None), said("c", vec![tool("edit"), Block::Text("done".into()), tool("task")], None)];
+        assert_eq!(run_from(&items, 0, 1, "preview", "live").unwrap(), [(0, 1), (0, 2), (1, 0), (1, 1), (2, 0)]);
+        assert!(run_from(&items, 0, 2, "preview", "live").is_none() && run_from(&items, 1, 0, "preview", "live").is_none() && run_from(&items, 2, 2, "preview", "live").is_none());
+        // One that failed is an end of its own.
+        let items = [said("a", vec![tool("read")], Some("no".into())), said("b", vec![tool("grep")], None)];
+        assert_eq!((run_from(&items, 0, 0, "preview", "live").unwrap().len(), run_from(&items, 1, 0, "preview", "live").unwrap().len()), (1, 1));
+        assert!(run_from(&items, 0, 0, "open", "live").is_none());
+    }
+    #[test]
+    fn magic_words_stand_alone() {
+        let found = |t: &str| magic(t).len();
+        assert_eq!((found("please ultrathink about chillax."), found("src/ultrathink"), found("ultrathink.ts"), found("ultrathinking"), found("ultrathink(")), (2, 0, 0, 0, 0));
+    }
+}

@@ -1,0 +1,37 @@
+[package]
+name = "omp-desk"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "omp_desk"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+
+# The host runs on the computer; the phone build is the interface alone.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+crypto_secretbox = "0.1"
+futures-util = "0.3"
+getrandom = "0.3"
+qrcodegen = "1.8"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+url = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

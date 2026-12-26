@@ -1,0 +1,1028 @@
+//! Owns the omp processes and answers the interface's requests.
+use crate::{link, open, plugins, services, sessions, shell};
+use axum::{
+    Router,
+    extract::{
+        State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use base64::{Engine, prelude::BASE64_STANDARD as B64, prelude::BASE64_URL_SAFE_NO_PAD as URL64};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    net::{SocketAddr, UdpSocket},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::TcpListener,
+    process::Command,
+    sync::{Semaphore, mpsc, oneshot},
+};
+
+const REMOTE_PORT: u16 = 4816;
+/// Frames a client may fall behind by before it is dropped; it reconnects and resyncs.
+const CLIENT_BACKLOG: usize = 8192;
+const MAX_FILE: u64 = 2 * 1024 * 1024;
+
+struct Tab {
+    cwd: String,
+    path: Option<String>,
+    /// Signs in and out for the settings page; it holds no conversation and is never listed.
+    service: bool,
+    stdin: mpsc::UnboundedSender<String>,
+    ready: bool,
+    busy: bool,
+    title: Option<String>,
+    /// Dialogs waiting for an answer, replayed to clients that connect later.
+    asks: BTreeMap<String, Value>,
+    /// Latest status and widget frames by key, replayed likewise.
+    chrome: BTreeMap<String, Value>,
+    /// Dropped with the tab, which starts the countdown to killing a process that will not exit.
+    _open: oneshot::Sender<()>,
+}
+
+struct Client {
+    tx: mpsc::Sender<Arc<str>>,
+    /// Who it is, for one that came in from outside.
+    phone: Option<Value>,
+}
+
+pub struct Host {
+    app: shell::App,
+    omp: PathBuf,
+    config: Mutex<Config>,
+    tabs: Mutex<BTreeMap<String, Tab>>,
+    clients: Mutex<HashMap<u64, Client>>,
+    /// The window's key, new on every start. Phones use the saved one, so they can be unpaired alone.
+    local_key: link::Key,
+    remote: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    next: AtomicU64,
+}
+
+struct Config {
+    key: link::Key,
+    remote: bool,
+    /// Where a tunnel or proxy brings phones to this computer, such as `https://name.trycloudflare.com`.
+    address: Option<String>,
+}
+
+/// The origin of a typed address. A path cannot work: the page asks for its files at the root.
+fn origin(typed: &str) -> Result<String, String> {
+    let typed = typed.trim();
+    let full = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
+    let url = url::Url::parse(&full).map_err(|_| "That is not a web address")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
+        return Err("Use an address such as https://desk.example.com".into());
+    }
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return Err("Leave out everything after the name, such as /path".into());
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+/// Strangers can knock at a public address: this many at once may be without a proven key.
+static KNOCKING: Semaphore = Semaphore::const_new(16);
+
+impl Config {
+    fn file() -> PathBuf {
+        sessions::agent_dir().join("desk.json")
+    }
+    fn load() -> Self {
+        let saved: Value = std::fs::read(Self::file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let key = saved["key"].as_str().and_then(|k| URL64.decode(k).ok()).and_then(|k| k.try_into().ok());
+        let address = saved["address"].as_str().and_then(|a| origin(a).ok());
+        let config = Self { remote: key.is_some() && saved["remote"] == true, address, key: key.unwrap_or_else(link::random) };
+        let _ = config.save();
+        config
+    }
+    fn save(&self) -> Result<(), String> {
+        let body = json!({ "key": URL64.encode(self.key), "remote": self.remote, "address": self.address });
+        std::fs::create_dir_all(sessions::agent_dir()).map_err(err)?;
+        std::fs::write(Self::file(), body.to_string()).map_err(err)
+    }
+}
+
+fn err(e: impl ToString) -> String {
+    e.to_string()
+}
+
+fn find_omp() -> PathBuf {
+    let name = if cfg!(windows) { "omp.exe" } else { "omp" };
+    let home = std::env::home_dir().unwrap_or_default();
+    let known = [std::env::var_os("LOCALAPPDATA").map_or_else(PathBuf::new, PathBuf::from).join("omp"), home.join(".bun/bin"), home.join(".local/bin")];
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).chain(known).map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| name.into())
+}
+
+/// A random version 4 UUID.
+fn new_session_id() -> String {
+    let mut n = u128::from_be_bytes(link::random());
+    n = n & !(0xf << 76) & !(0x3 << 62) | 0x4 << 76 | 0x2 << 62;
+    let h = format!("{n:032x}");
+    [&h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]].join("-")
+}
+
+/// Pairing is managed at the computer: a phone cannot read the key again, reopen the port or unpair others.
+/// A window would open, or a command run, where nobody asked for it.
+fn permitted(op: &str, remote: bool) -> bool {
+    !remote || !matches!(op, "remote" | "unpair" | "terminal" | "reveal" | "open-file" | "console")
+}
+
+/// Some of omp exists only in its terminal; this file adds it for the sessions opened here.
+fn bridge() -> Option<PathBuf> {
+    let desk = sessions::agent_dir().join("desk-vibe.ts");
+    let code = include_str!("desk.ts");
+    (std::fs::read_to_string(&desk).is_ok_and(|t| t == code) || std::fs::write(&desk, code).is_ok()).then_some(desk)
+}
+
+/// Opens a session in omp's own terminal, with `type_in` waiting in its message box.
+fn terminal(omp: &Path, cwd: &str, path: Option<&str>, type_in: &str) -> Result<(), String> {
+    let mut c = std::process::Command::new(omp);
+    c.args(["--cwd", cwd]).current_dir(cwd).env("OMP_DESK_TYPE", type_in);
+    if let Some(desk) = bridge() {
+        c.arg("--extension").arg(desk);
+    }
+    if let Some(path) = path {
+        c.args(["--resume", path]);
+    }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0000_0010); // its own console window
+    // shortcut: a window only opens on Windows, start a terminal program here once omp desk ships elsewhere.
+    c.spawn().map(drop).map_err(err)
+}
+
+/// The message in what `omp commit --dry-run` prints.
+fn drafted(text: &str) -> Option<&str> {
+    text.split_once("Generated commit message:").map(|(_, m)| m.trim()).filter(|m| !m.is_empty())
+}
+
+/// A child process that never flashes a console window.
+fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    c.creation_flags(0x0800_0000);
+    c.stdin(Stdio::null()).kill_on_drop(true);
+    c
+}
+
+async fn output(c: Command) -> Result<String, String> {
+    output_within(60, c).await
+}
+
+async fn output_within(seconds: u64, mut c: Command) -> Result<String, String> {
+    told(tokio::time::timeout(Duration::from_secs(seconds), c.output()).await.map_err(|_| "Timed out")?.map_err(err)?)
+}
+
+/// What a program that ended said; Git gives some of its reasons in the normal output.
+fn told(out: std::process::Output) -> Result<String, String> {
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let text = [out.stderr, out.stdout].concat();
+    Err(String::from_utf8_lossy(&text).trim().to_string())
+}
+
+/// Runs a program that reads what it needs, such as a secret, from its input instead of its arguments. A commit may
+/// run the project's own checks, so it gets time.
+async fn output_with(mut c: Command, input: &str) -> Result<String, String> {
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(err)?;
+    child.stdin.take().expect("piped").write_all(input.as_bytes()).await.map_err(err)?;
+    told(tokio::time::timeout(Duration::from_secs(600), child.wait_with_output()).await.map_err(|_| "Timed out")?.map_err(err)?)
+}
+
+async fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
+    let mut c = command("git");
+    c.args(["-c", "core.quotepath=off", "-C", cwd]).args(args);
+    output(c).await
+}
+
+/// What changes are compared with: the last commit, or Git's empty tree before there is one.
+async fn base(cwd: &str) -> &'static str {
+    match git(cwd, &["rev-parse", "--verify", "-q", "HEAD"]).await {
+        Ok(_) => "HEAD",
+        Err(_) => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    }
+}
+
+fn arg<'a>(req: &'a Value, key: &str) -> Result<&'a str, String> {
+    req[key].as_str().ok_or_else(|| format!("Missing {key}"))
+}
+
+impl Host {
+    pub async fn start(app: shell::App) -> Arc<Self> {
+        let host = Arc::new(Self {
+            app,
+            omp: find_omp(),
+            config: Mutex::new(Config::load()),
+            tabs: Default::default(),
+            clients: Default::default(),
+            local_key: link::random(),
+            remote: Default::default(),
+            // Ids must differ from the last run's: a phone may still hold a view of one of its sessions.
+            next: AtomicU64::new(std::time::UNIX_EPOCH.elapsed().map_or(1, |d| d.as_millis() as u64)),
+        });
+        if host.config.lock().unwrap().remote {
+            let _ = host.set_remote(true).await;
+        }
+        host
+    }
+
+    /// Where a web view reaches the host: a loopback port of its own, so turning phone access off never cuts it off.
+    #[allow(dead_code)] // the Rust window needs no port
+    pub async fn door(self: &Arc<Self>) -> std::io::Result<String> {
+        let local = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("ws://{}/ws", local.local_addr()?);
+        tokio::spawn(axum::serve(local, self.router(false)).into_future());
+        Ok(json!({ "url": url, "key": URL64.encode(self.local_key) }).to_string())
+    }
+
+    /// The Rust window is a client too, only without a socket in between.
+    #[allow(dead_code)] // the web view comes in by its door
+    pub fn join(&self) -> (u64, mpsc::Receiver<Arc<str>>) {
+        let client = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel(CLIENT_BACKLOG);
+        self.clients.lock().unwrap().insert(client, Client { tx, phone: None });
+        (client, rx)
+    }
+
+    /// Work that would be cut short by quitting, or a phone that expects the PC to answer.
+    pub fn should_stay(&self) -> bool {
+        self.remote.lock().unwrap().is_some() || self.tabs.lock().unwrap().values().any(|t| t.busy)
+    }
+
+    fn router(self: &Arc<Self>, remote: bool) -> Router {
+        Router::new().route("/ws", get(upgrade)).fallback(asset).with_state((self.clone(), remote))
+    }
+
+    async fn set_remote(self: &Arc<Self>, on: bool) -> Result<(), String> {
+        if let Some(old) = self.remote.lock().unwrap().take() {
+            old.abort();
+            // Stopping the listener leaves open connections alone, so they are ended here.
+            self.drop_phones();
+        }
+        if on {
+            let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], REMOTE_PORT)))
+                .await
+                .map_err(|e| format!("Port {REMOTE_PORT} is not available: {e}"))?;
+            let server = axum::serve(listener, self.router(true)).into_future();
+            *self.remote.lock().unwrap() = Some(tokio::spawn(async { drop(server.await) }));
+        }
+        let mut config = self.config.lock().unwrap();
+        config.remote = on;
+        config.save()
+    }
+
+    fn drop_phones(&self) {
+        self.clients.lock().unwrap().retain(|_, c| c.phone.is_none());
+    }
+
+    fn remote_info(&self) -> Value {
+        let on = self.remote.lock().unwrap().is_some();
+        let (key, address) = {
+            let config = self.config.lock().unwrap();
+            (URL64.encode(config.key), config.address.clone())
+        };
+        // Connecting a UDP socket sends nothing; it only asks the system which address it would use.
+        let ip = |probe: &str| {
+            let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+            s.connect(probe).ok()?;
+            Some(s.local_addr().ok()?.ip())
+        };
+        let lan = ip("192.0.2.1:9");
+        let tail = ip("100.100.100.100:9").filter(|ip| Some(ip) != lan.as_ref());
+        let near = |ip: std::net::IpAddr| format!("http://{ip}:{REMOTE_PORT}");
+        let link = |name: &str, at: String| {
+            let url = format!("{at}/#k={key}");
+            let qr = qrcodegen::QrCode::encode_text(&url, qrcodegen::QrCodeEcc::Medium).expect("short text");
+            let cells: String = (0..qr.size())
+                .flat_map(|y| (0..qr.size()).map(move |x| (x, y)))
+                .filter(|&(x, y)| qr.get_module(x, y))
+                .map(|(x, y)| format!("M{x} {y}h1v1h-1z"))
+                .collect();
+            json!({ "name": name, "url": url, "qr": cells, "size": qr.size() })
+        };
+        let links: Vec<Value> = if on {
+            [address.clone().map(|a| link("Your address", a)), lan.map(|ip| link("Same Wi-Fi", near(ip))), tail.map(|ip| link("Tailscale", near(ip)))].into_iter().flatten().collect()
+        } else {
+            vec![]
+        };
+        let mut phones: Vec<Value> = self.clients.lock().unwrap().values().filter_map(|c| c.phone.clone()).collect();
+        phones.sort_by_key(|p| p["since"].as_u64());
+        json!({ "on": on, "address": address, "port": REMOTE_PORT, "links": links, "phones": phones })
+    }
+
+    fn broadcast(&self, v: &Value) {
+        let text: Arc<str> = v.to_string().into();
+        self.clients.lock().unwrap().retain(|_, c| c.tx.try_send(text.clone()).is_ok());
+    }
+
+    fn tabs_json(&self) -> Value {
+        let tabs = self.tabs.lock().unwrap();
+        tabs.iter()
+            .map(|(id, t)| {
+                json!({ "id": id, "cwd": t.cwd, "path": t.path, "service": t.service, "ready": t.ready, "busy": t.busy, "title": t.title,
+                        "asks": t.asks.values().collect::<Vec<_>>(), "chrome": t.chrome.values().collect::<Vec<_>>() })
+            })
+            .collect()
+    }
+
+    fn announce(&self) {
+        self.broadcast(&json!({ "ev": "tabs", "tabs": self.tabs_json() }));
+    }
+
+    fn notify(&self, title: &str, body: &str) {
+        if !self.app.focused() {
+            self.app.notify(title, body);
+        }
+    }
+
+    /// Opens a session in its own omp process, or returns the tab that already has it.
+    fn open(self: &Arc<Self>, cwd: &str, path: Option<&str>, service: bool) -> Result<String, String> {
+        if !Path::new(cwd).is_dir() {
+            return Err(format!("Folder not found: {cwd}"));
+        }
+        if (service || path.is_some())
+            && let Some((id, _)) = self.tabs.lock().unwrap().iter().find(|(_, t)| if service { t.service } else { t.path.as_deref() == path })
+        {
+            return Ok(id.clone());
+        }
+        let mut c = command(&self.omp);
+        c.args(["--mode", "rpc-ui", "--cwd", cwd]).current_dir(cwd);
+        if let Some(desk) = bridge() {
+            c.arg("--extension").arg(desk);
+        }
+        match path {
+            _ if service => c.arg("--no-session"),
+            Some(path) => c.args(["--resume", path]),
+            // A named session is always a new one, even when omp is set to resume the last by itself.
+            None => c.args(["--session-id", &new_session_id()]),
+        };
+        let mut child = c
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not start omp ({}): {e}", self.omp.display()))?;
+
+        let id = format!("t{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let (stdin, mut lines) = mpsc::unbounded_channel::<String>();
+        let mut pipe = child.stdin.take().expect("piped");
+        tokio::spawn(async move {
+            while let Some(mut line) = lines.recv().await {
+                line.push('\n');
+                if pipe.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        for setup in [
+            json!({ "id": "host", "type": "negotiate_protocol", "protocolVersion": 2 }),
+            json!({ "id": "host", "type": "set_ask_dialog", "enabled": true }),
+            json!({ "id": "host", "type": "set_subagent_subscription", "level": "progress" }),
+            json!({ "id": "host", "type": "set_event_filter", "events": null, "messageUpdates": "delta" }),
+            json!({ "id": "host-state", "type": "get_state" }),
+        ] {
+            let _ = stdin.send(setup.to_string());
+        }
+        let (open, closed) = oneshot::channel();
+        self.tabs.lock().unwrap().insert(
+            id.clone(),
+            Tab {
+                cwd: cwd.into(),
+                path: path.map(String::from),
+                service,
+                stdin,
+                ready: false,
+                busy: false,
+                title: None,
+                asks: Default::default(),
+                chrome: Default::default(),
+                _open: open,
+            },
+        );
+        self.announce();
+
+        let stderr = BufReader::new(child.stderr.take().expect("piped"));
+        let tail = tokio::spawn(async move {
+            let mut tail = VecDeque::new();
+            let mut lines = stderr.lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tail.push_back(line);
+                if tail.len() > 20 {
+                    tail.pop_front();
+                }
+            }
+            tail.into_iter().collect::<Vec<_>>().join("\n")
+        });
+        let stdout = BufReader::new(child.stdout.take().expect("piped"));
+        let (host, tab) = (self.clone(), id.clone());
+        tokio::spawn(async move {
+            let frames = async {
+                let mut lines = stdout.lines();
+                let mut joined = Vec::new();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let Ok(mut frame) = serde_json::from_str::<Value>(&line) else { continue };
+                    if frame["type"] == "rpc_chunk" {
+                        if frame["index"] == 0 {
+                            joined.clear();
+                        }
+                        joined.extend(frame["data"].as_str().and_then(|d| B64.decode(d).ok()).unwrap_or_default());
+                        if frame["index"].as_u64().map(|i| i + 1) != frame["count"].as_u64() {
+                            continue;
+                        }
+                        let Ok(whole) = serde_json::from_slice(&joined) else { continue };
+                        frame = whole;
+                    }
+                    host.on_frame(&tab, frame);
+                }
+            };
+            let overdue = async {
+                let _ = closed.await;
+                tokio::time::sleep(Duration::from_secs(15)).await;
+            };
+            tokio::select! {
+                _ = frames => {}
+                _ = overdue => drop(child.start_kill()),
+            }
+            let code = child.wait().await.ok().and_then(|s| s.code());
+            let detail = tail.await.unwrap_or_default();
+            let was_open = host.tabs.lock().unwrap().remove(&tab).is_some();
+            host.broadcast(&json!({ "ev": "exit", "tab": tab, "code": code, "detail": detail, "unexpected": was_open }));
+            host.announce();
+        });
+        Ok(id)
+    }
+
+    fn on_frame(self: &Arc<Self>, tab: &str, mut frame: Value) {
+        let kind = frame["type"].as_str().unwrap_or_default().to_string();
+        let id = frame["id"].as_str().unwrap_or_default().to_string();
+        let mut changed = false;
+        let mut alert = None;
+        let mut quiet = false;
+        if let Some(t) = self.tabs.lock().unwrap().get_mut(tab) {
+            quiet = t.service;
+            let name = || t.title.clone().unwrap_or_else(|| Path::new(&t.cwd).file_name().map_or(t.cwd.clone(), |n| n.to_string_lossy().into()));
+            match kind.as_str() {
+                "agent_start" => changed = !std::mem::replace(&mut t.busy, true),
+                "session_settled" => {
+                    if std::mem::replace(&mut t.busy, false) {
+                        changed = true;
+                        alert = Some((name(), "Finished".to_string()));
+                    }
+                }
+                "prompt_result" if frame["sessionSettled"] == true => changed = std::mem::replace(&mut t.busy, false),
+                "extension_ui_request" => match frame["method"].as_str().unwrap_or_default() {
+                    "cancel" => {
+                        changed = t.asks.remove(frame["targetId"].as_str().unwrap_or_default()).is_some();
+                    }
+                    "setStatus" => drop(t.chrome.insert(format!("s:{}", frame["statusKey"]), frame.clone())),
+                    "setWidget" => drop(t.chrome.insert(format!("w:{}", frame["widgetKey"]), frame.clone())),
+                    "select" | "confirm" | "input" | "editor" | "ask" | "form" => {
+                        alert = Some((name(), frame["title"].as_str().unwrap_or("Needs your answer").lines().next().unwrap_or_default().to_string()));
+                        t.asks.insert(id.clone(), frame.clone());
+                        changed = true;
+                    }
+                    _ => {}
+                },
+                "response" if frame["command"] == "get_state" && frame["success"] == true => {
+                    let data = &frame["data"];
+                    let path = data["sessionFile"].as_str().map(String::from);
+                    let title = data["sessionName"].as_str().map(String::from);
+                    let busy = data["isStreaming"] == true || data["isSettled"] == false;
+                    changed = !t.ready || t.path != path || t.title != title || t.busy != busy;
+                    (t.ready, t.path, t.title, t.busy) = (true, path, title, busy);
+                }
+                _ => {}
+            }
+        }
+        if let Some((title, body)) = alert.filter(|_| !quiet) {
+            self.notify(&title, &body);
+        }
+        if changed {
+            self.announce();
+        }
+        if id.starts_with("host") {
+            return;
+        }
+        for key in ["message", "result", "partialResult"] {
+            if let Some(m) = frame.get_mut(key).and_then(Value::as_object_mut) {
+                sessions::slim_message(m);
+            }
+        }
+        // The full system prompt and tool schemas ride along with every state reply; nobody shows them.
+        if frame["command"] == "get_state"
+            && let Some(data) = frame["data"].as_object_mut()
+        {
+            data.remove("systemPrompt");
+            data.remove("dumpTools");
+        }
+        if kind == "agent_end" {
+            frame["messages"] = json!([]); // already delivered one by one
+        }
+        let out = json!({ "ev": "frame", "tab": tab, "frame": frame });
+        // A response goes to the client that asked; its id starts with that client's number.
+        let owner = (kind == "response").then(|| id.split(':').next().and_then(|c| c.parse::<u64>().ok())).flatten();
+        match owner {
+            Some(c) => {
+                if let Some(client) = self.clients.lock().unwrap().get(&c) {
+                    let _ = client.tx.try_send(out.to_string().into());
+                }
+            }
+            None => self.broadcast(&out),
+        }
+    }
+
+    fn send(&self, client: u64, tab: &str, mut frame: Value) -> Result<(), String> {
+        let mut tabs = self.tabs.lock().unwrap();
+        let t = tabs.get_mut(tab).ok_or("This session is closed")?;
+        if frame["type"] == "extension_ui_response" {
+            let id = frame["id"].as_str().unwrap_or_default().to_string();
+            t.asks.remove(&id).ok_or("Already answered")?;
+            let _ = t.stdin.send(frame.to_string());
+            drop(tabs);
+            self.broadcast(&json!({ "ev": "answered", "tab": tab, "id": id }));
+            self.announce();
+            return Ok(());
+        }
+        if let Some(id) = frame["id"].as_str() {
+            frame["id"] = json!(format!("{client}:{id}"));
+        }
+        t.stdin.send(frame.to_string()).map_err(|_| "omp is no longer running".to_string())
+    }
+
+    async fn omp(&self, args: &[&str]) -> Result<String, String> {
+        let mut c = command(&self.omp);
+        c.args(args).current_dir(std::env::home_dir().unwrap_or_default());
+        output(c).await
+    }
+
+    /// Runs in the session's folder, where a project may have plugins of its own. Installing can take minutes.
+    /// One of omp's own managers, run in the folder it is about.
+    async fn manage(&self, what: &str, req: &Value, args: &[&str]) -> Result<String, String> {
+        let mut c = command(&self.omp);
+        c.arg(what).args(args);
+        c.current_dir(req["cwd"].as_str().map_or_else(|| std::env::home_dir().unwrap_or_default(), PathBuf::from));
+        output_within(600, c).await
+    }
+
+    pub async fn handle(self: &Arc<Self>, client: u64, remote: bool, req: &Value) -> Result<Value, String> {
+        let json = |text: String| serde_json::from_str::<Value>(&text).map_err(err);
+        let s = |k| arg(req, k);
+        let op = s("op")?;
+        if !permitted(op, remote) {
+            return Err("Only the computer itself can do this".into());
+        }
+        Ok(match op {
+            "hello" => json!({
+                "tabs": self.tabs_json(), "home": std::env::home_dir(), "omp": self.omp,
+                "name": std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok(),
+                "sep": std::path::MAIN_SEPARATOR_STR, "explorer": open::explorer().map(|e| e.0), "themes": user_themes(),
+            }),
+            "sessions" => blocking(|| Ok(sessions::list())).await?,
+            "read" => {
+                let (path, leaf, before) = (s("path")?.to_string(), req["leaf"].as_str().map(String::from), req["before"].as_str().map(String::from));
+                let limit = req["limit"].as_u64().unwrap_or(150).min(1000) as usize;
+                blocking(move || sessions::read(&path, leaf.as_deref(), before.as_deref(), limit)).await?
+            }
+            "outline" => {
+                let path = s("path")?.to_string();
+                blocking(move || sessions::outline(&path)).await?
+            }
+            "blob" => json!(B64.encode(sessions::blob(s("ref")?)?)),
+            "open" => {
+                json!(self.open(s("cwd")?, req["path"].as_str(), req["service"] == true)?)
+            }
+            // Dropping the sender closes stdin; omp then saves the session and exits by itself.
+            "close" => {
+                if let Some(t) = self.tabs.lock().unwrap().remove(s("tab")?) {
+                    let _ = t.stdin.send(json!({ "id": "host", "type": "abort" }).to_string());
+                }
+                self.announce();
+                Value::Null
+            }
+            "send" => {
+                self.send(client, s("tab")?, req["frame"].clone())?;
+                Value::Null
+            }
+            "ls" => {
+                let path = s("path")?.to_string();
+                blocking(move || list_dir(&path)).await?
+            }
+            "file" => {
+                let path = s("path")?.to_string();
+                blocking(move || read_file(&path)).await?
+            }
+            "files" => files(s("cwd")?).await?,
+            "places" => blocking(|| Ok(open::places())).await?,
+            "recent" => {
+                let cwd = s("cwd")?.to_string();
+                let list = files(&cwd).await?;
+                blocking(move || Ok(open::recent(&cwd, &list))).await?
+            }
+            "git" => {
+                let cwd = s("cwd")?;
+                let (branch, base) = tokio::join!(git(cwd, &["branch", "--show-current"]), base(cwd));
+                let branch = branch?;
+                let numstat = ["diff", "--numstat", base];
+                let (status, stat) = tokio::join!(git(cwd, &["status", "--porcelain=v1", "-uall"]), git(cwd, &numstat));
+                json!({ "branch": branch.trim(), "status": status?, "stat": stat.unwrap_or_default() })
+            }
+            "diff" => {
+                // Git names changed files from the top of the repository, not from the session's folder.
+                let top = git(s("cwd")?, &["rev-parse", "--show-toplevel"]).await?;
+                let (cwd, file) = (top.trim_end(), s("file")?);
+                let text = if req["untracked"] == true {
+                    let shown = read_file(&Path::new(cwd).join(file).to_string_lossy())?;
+                    shown["text"].as_str().unwrap_or("(binary file)").lines().map(|l| format!("+{l}\n")).collect()
+                } else {
+                    git(cwd, &["diff", base(cwd).await, "--", file]).await?
+                };
+                json!(text)
+            }
+            "stage" => {
+                let top = git(s("cwd")?, &["rev-parse", "--show-toplevel"]).await?;
+                let files = req["files"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                let args = if req["on"] == true { ["add", "-A", "--"] } else { ["reset", "-q", "--"] };
+                json!(git(top.trim_end(), &args.into_iter().chain(files).collect::<Vec<_>>()).await?)
+            }
+            "commit" => {
+                let mut c = command("git");
+                c.args(["-C", s("cwd")?, "commit", "-F", "-"]);
+                json!(output_with(c, s("message")?).await?)
+            }
+            "commit-message" => {
+                let mut said = self.manage("commit", req, &["--dry-run"]).await;
+                // omp picks a small model it knows by name; with only providers of your own it finds none.
+                if let (Err(e), Some(model)) = (&said, req["model"].as_str())
+                    && e.contains("No model available")
+                {
+                    said = self.manage("commit", req, &["--dry-run", "--model", model]).await;
+                }
+                // After trouble on the way omp still prints a simple message, but ends as a failure.
+                let said = said.unwrap_or_else(|e| e);
+                json!(drafted(&said).ok_or(&said)?)
+            }
+            "terminal" => {
+                terminal(&self.omp, s("cwd")?, req["path"].as_str(), req["type"].as_str().unwrap_or(""))?;
+                Value::Null
+            }
+            "settings" => {
+                let (all, own) = tokio::try_join!(self.omp(&["config", "list", "--json"]), self.omp(&["config", "list", "--json", "--scope=global"]))?;
+                let (mut all, own) = (json(all)?, json(own)?);
+                for key in own.as_object().into_iter().flat_map(Map::keys) {
+                    if all[key].is_object() {
+                        all[key]["mine"] = json!(true);
+                    }
+                }
+                // omp redacts credentials itself; anything it marks must not carry a value onward.
+                for v in all.as_object_mut().into_iter().flat_map(Map::values_mut) {
+                    if v.get("redacted").is_some() {
+                        v.as_object_mut().map(|o| o.remove("value"));
+                    }
+                }
+                all
+            }
+            "set" => json!(self.omp(&["config", "set", s("key")?, "--", s("value")?]).await?),
+            "reset" => json!(self.omp(&["config", "reset", s("key")?]).await?),
+            "usage" => json(self.omp(&["usage", "--json"]).await?)?,
+            "models" => json(self.omp(&["models", "--json"]).await?)?["models"].take(),
+            "services" => json!(services::list(&std::fs::read_to_string(models_file()).unwrap_or_default())),
+            "service-add" | "service-remove" => {
+                let (file, id) = (models_file(), s("name")?);
+                let before = if file.exists() { std::fs::read_to_string(&file).map_err(err)? } else { String::new() };
+                let after = if op == "service-add" { services::add(&before, id, &req["entry"])? } else { services::remove(&before, id)? };
+                // Written beside it first, so a full disk cannot leave half a file.
+                let next = file.with_extension("desk-new");
+                std::fs::write(&next, after).and_then(|_| std::fs::rename(&next, &file)).map_err(err)?;
+                Value::Null
+            }
+            "secrets" => {
+                let text = self.omp(&["secrets", "list"]).await?;
+                text.lines().filter_map(|l| l.split_once('\t')).map(|(name, at)| json!({ "name": name, "at": at })).collect()
+            }
+            "secret-add" | "secret-remove" => {
+                let name = s("name")?;
+                if name.starts_with('-') {
+                    return Err("A name cannot start with a dash".into());
+                }
+                if op == "secret-remove" {
+                    json!(self.omp(&["secrets", "rm", name]).await?)
+                } else {
+                    let mut c = command(&self.omp);
+                    c.args(["secrets", "add", name, "--stdin"]).current_dir(std::env::home_dir().unwrap_or_default());
+                    json!(output_with(c, s("value")?).await?)
+                }
+            }
+            "plugins" => {
+                let list = json(self.manage("plugin", req, &["list", "--json"]).await?)?;
+                blocking(move || Ok(plugins::describe(list))).await?
+            }
+            "plugin-settings" => plugins::hide_secrets(json(self.manage("plugin", req, &["config", "list", s("name")?, "--json"]).await?)?),
+            "plugin" | "skill" => {
+                let args: Vec<&str> = req["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                json!(self.manage(op, req, &args).await?)
+            }
+            "remote" => {
+                if let Some(on) = req["on"].as_bool() {
+                    self.set_remote(on).await?;
+                }
+                if let Some(typed) = req["address"].as_str() {
+                    let address = if typed.trim().is_empty() { None } else { Some(origin(typed)?) };
+                    let mut config = self.config.lock().unwrap();
+                    config.address = address;
+                    config.save()?;
+                }
+                self.remote_info()
+            }
+            "unpair" => {
+                {
+                    let mut config = self.config.lock().unwrap();
+                    config.key = link::random();
+                    config.save()?;
+                }
+                self.drop_phones();
+                self.remote_info()
+            }
+            "browse" => {
+                let url = s("url")?;
+                if !url.starts_with("https://") && !url.starts_with("http://") {
+                    return Err("Only web links can be opened".into());
+                }
+                shell::browse(url)?;
+                Value::Null
+            }
+            "reveal" => {
+                let path = s("path")?.to_string();
+                blocking(move || open::reveal("", &path)).await?;
+                Value::Null
+            }
+            "open-file" => {
+                let path = s("path")?.to_string();
+                blocking(move || open::file("", &path)).await?;
+                Value::Null
+            }
+            "console" => {
+                open::terminal(s("cwd")?, req["run"].as_str())?;
+                Value::Null
+            }
+            "find" => {
+                let (cwd, names) = (s("cwd")?.to_string(), req["names"].as_array().cloned().unwrap_or_default());
+                blocking(move || Ok(open::find(&cwd, &names))).await?
+            }
+            op => return Err(format!("Unknown request: {op}")),
+        })
+    }
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f).await.map_err(err)?
+}
+
+fn models_file() -> PathBuf {
+    let [yml, yaml] = ["models.yml", "models.yaml"].map(|f| sessions::agent_dir().join(f));
+    if yaml.exists() && !yml.exists() { yaml } else { yml }
+}
+
+fn user_themes() -> Value {
+    let files = std::fs::read_dir(sessions::agent_dir().join("themes")).into_iter().flatten().flatten();
+    files.filter_map(|f| serde_json::from_slice::<Value>(&std::fs::read(f.path()).ok()?).ok()).filter(|t| t["colors"].is_object()).collect()
+}
+
+fn list_dir(path: &str) -> Result<Value, String> {
+    if cfg!(windows) && path.is_empty() {
+        let drives = ('A'..='Z').map(|d| format!("{d}:\\")).filter(|d| Path::new(d).is_dir());
+        return Ok(json!({ "path": "", "parent": null, "entries": drives.map(|d| json!({ "name": d, "dir": true })).collect::<Vec<_>>() }));
+    }
+    let mut entries: Vec<(bool, String)> = std::fs::read_dir(path)
+        .map_err(err)?
+        .flatten()
+        .map(|e| (!e.path().is_dir(), e.file_name().to_string_lossy().into_owned()))
+        .collect();
+    entries.sort_by_key(|(file, name)| (*file, name.starts_with('.'), name.to_lowercase()));
+    let parent = Path::new(path).parent();
+    Ok(json!({ "path": path, "parent": parent, "entries": entries.iter().map(|(f, n)| json!({ "name": n, "dir": !f })).collect::<Vec<_>>() }))
+}
+
+fn read_file(path: &str) -> Result<Value, String> {
+    let size = std::fs::metadata(path).map_err(err)?.len();
+    if size > MAX_FILE {
+        return Err(format!("File is too large to show ({} MB)", size / 1024 / 1024));
+    }
+    let bytes = std::fs::read(path).map_err(err)?;
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => json!({ "text": text }),
+        Ok(text) => json!({ "base64": B64.encode(text) }),
+        Err(e) => json!({ "base64": B64.encode(e.as_bytes()) }),
+    })
+}
+
+/// The files below a folder, named from it.
+async fn files(cwd: &str) -> Result<Value, String> {
+    match git(cwd, &["ls-files", "-co", "--exclude-standard"]).await {
+        Ok(list) if !list.is_empty() => Ok(list.lines().take(20_000).collect()),
+        _ => {
+            let cwd = cwd.to_string();
+            blocking(move || Ok(walk(Path::new(&cwd)))).await
+        }
+    }
+}
+
+/// File list for folders that are not Git checkouts.
+fn walk(root: &Path) -> Value {
+    let (mut out, mut queue) = (Vec::new(), VecDeque::from([root.to_path_buf()]));
+    while let Some(dir) = queue.pop_front() {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = e.file_name();
+            if name.to_string_lossy().starts_with('.') || name == "node_modules" || name == "target" {
+                continue;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() => queue.push_back(e.path()),
+                Ok(t) if t.is_file() => out.push(e.path().strip_prefix(root).unwrap_or(&e.path()).to_string_lossy().replace('\\', "/")),
+                _ => {}
+            }
+            if out.len() >= 5000 {
+                return json!(out);
+            }
+        }
+    }
+    json!(out)
+}
+
+type Site = State<(Arc<Host>, bool)>;
+
+async fn asset(State((host, _)): Site, uri: Uri) -> Response {
+    let path = if uri.path() == "/" { "/index.html" } else { uri.path() };
+    match host.app.asset(path) {
+        Some(a) => {
+            let headers = [(header::CONTENT_TYPE, a.mime), (header::REFERRER_POLICY, "no-referrer".into()), (header::CONTENT_SECURITY_POLICY, a.csp)];
+            (headers, a.bytes).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// What a phone calls itself, from what its browser says: its model, and whether it is the omp app.
+fn device(agent: &str) -> (String, bool) {
+    let about = agent.split_once('(').and_then(|a| a.1.split_once(')')).map_or("", |a| a.0);
+    let name = match about.split(';').map(str::trim).skip_while(|p| !p.starts_with("Android")).nth(1).map(|m| m.split(" Build/").next().unwrap_or(m)) {
+        // Newer browsers say `K` for every phone.
+        Some(m) if m.len() > 1 && m != "wv" => m.chars().take(40).collect(),
+        _ => ["iPhone", "iPad", "Android", "Windows", "Mac"].into_iter().find(|k| about.contains(k)).map_or("A device".into(), |k| if k == "Android" { "Android phone".into() } else { k.into() }),
+    };
+    (name, about.ends_with("; wv"))
+}
+
+async fn upgrade(State((host, remote)): Site, headers: axum::http::HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let agent = headers.get("user-agent").and_then(|h| h.to_str().ok()).unwrap_or_default().to_string();
+    ws.max_message_size(64 * 1024 * 1024).on_upgrade(move |socket| async move {
+        serve(host, remote, socket, &agent).await;
+    })
+}
+
+async fn dropped(host: &Host, client: u64) {
+    while host.clients.lock().unwrap().contains_key(&client) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// `None` ends the connection.
+async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) -> Option<()> {
+    let knock = if remote { Some(KNOCKING.try_acquire().ok()?) } else { None };
+    let (mut out, mut input) = socket.split();
+    let hello = tokio::time::timeout(Duration::from_secs(10), input.next()).await.ok()??.ok()?;
+    let theirs = B64.decode(hello.to_text().ok()?).ok().filter(|r| r.len() == 16)?;
+    let ours: [u8; 16] = link::random();
+    let key = if remote { host.config.lock().unwrap().key } else { host.local_key };
+    let (mut sealer, mut opener) = link::channel(&key, &theirs, &ours);
+    out.send(Message::text(B64.encode(ours))).await.ok()?;
+
+    // Nothing is sent, and no resources are held, until the client proves it has the key.
+    let first = tokio::time::timeout(Duration::from_secs(10), input.next()).await.ok()??.ok()?;
+    let mut message = opener.open(&first.into_data())?;
+    drop(knock);
+
+    let client = host.next.fetch_add(1, Ordering::Relaxed);
+    let (tx, mut rx) = mpsc::channel::<Arc<str>>(CLIENT_BACKLOG);
+    let phone = remote.then(|| {
+        let (name, app) = device(agent);
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        json!({ "name": name, "app": app, "since": since })
+    });
+    host.clients.lock().unwrap().insert(client, Client { tx: tx.clone(), phone });
+    // Checked after joining: access switched off or unpaired during the handshake would otherwise miss this client.
+    if remote && (host.remote.lock().unwrap().is_none() || host.config.lock().unwrap().key != key) {
+        host.clients.lock().unwrap().remove(&client);
+        return None;
+    }
+    let writer = tokio::spawn(async move {
+        // Tunnels hang up on a connection that says nothing; Cloudflare does so after 100 seconds.
+        let mut pulse = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            let message = tokio::select! {
+                text = rx.recv() => match text {
+                    Some(text) => Message::binary(sealer.seal(text.as_bytes())),
+                    None => break,
+                },
+                _ = pulse.tick() => Message::Ping(Default::default()),
+            };
+            if out.send(message).await.is_err() {
+                break;
+            }
+        }
+        let _ = out.close().await;
+    });
+    loop {
+        let req: Value = serde_json::from_slice(&message).unwrap_or_default();
+        let (answering, tx) = (host.clone(), tx.clone());
+        let answer = async move {
+            let reply = match answering.handle(client, remote, &req).await {
+                Ok(data) => json!({ "re": req["id"], "data": data }),
+                Err(e) => json!({ "re": req["id"], "error": e }),
+            };
+            let _ = tx.send(reply.to_string().into()).await;
+        };
+        // Frames for omp keep their order; slower requests run side by side.
+        if message.windows(11).take(40).any(|w| w == b"\"op\":\"send\"") {
+            answer.await;
+        } else {
+            tokio::spawn(answer);
+        }
+        message = loop {
+            let next = tokio::select! {
+                m = input.next() => m,
+                // Unpaired, or fell too far behind.
+                _ = dropped(&host, client) => None,
+            };
+            match next {
+                Some(Ok(Message::Binary(b))) => break opener.open(&b).unwrap_or_default(),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                _ => break vec![],
+            }
+        };
+        if message.is_empty() {
+            break;
+        }
+    }
+    host.clients.lock().unwrap().remove(&client);
+    writer.abort();
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_reduced_to_its_origin() {
+        assert_eq!(origin(" Desk.Example.com ").unwrap(), "https://desk.example.com");
+        assert_eq!(origin("https://a.trycloudflare.com/").unwrap(), "https://a.trycloudflare.com");
+        assert_eq!(origin("http://10.0.0.2:8080").unwrap(), "http://10.0.0.2:8080");
+        for bad in ["", "ftp://a.b", "javascript:alert(1)", "https://me:pw@a.b", "https://a.b/path", "https://a.b/#k=x", "two words"] {
+            assert!(origin(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_phone_is_known_by_its_model() {
+        let of = |a: &str| device(a);
+        assert_eq!(of("Mozilla/5.0 (Linux; Android 14; SM-S911B Build/UP1A.231005.007; wv) AppleWebKit/537.36"), ("SM-S911B".into(), true));
+        assert_eq!(of("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36"), ("Android phone".into(), false));
+        assert_eq!(of("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"), ("iPhone".into(), false));
+        assert_eq!(of(""), ("A device".into(), false));
+    }
+
+    #[test]
+    fn a_phone_cannot_manage_pairing() {
+        for op in ["remote", "unpair", "terminal", "reveal", "open-file", "console"] {
+            assert!(!permitted(op, true) && permitted(op, false));
+        }
+        assert!(permitted("send", true));
+    }
+
+    #[test]
+    fn a_drafted_message_is_all_after_its_heading() {
+        assert_eq!(drafted("● Resolving model...\nGenerated commit message:\nfix: a\n\n- b\n"), Some("fix: a\n\n- b"));
+        assert_eq!(drafted("● Nothing to commit\n"), None);
+    }
+
+    #[test]
+    fn session_ids_are_lowercase_v4_uuids() {
+        let id = new_session_id();
+        assert_ne!(id, new_session_id());
+        assert_eq!(id.split('-').map(str::len).collect::<Vec<_>>(), [8, 4, 4, 4, 12]);
+        assert!(&id[14..15] == "4" && "89ab".contains(&id[19..20]) && id == id.to_lowercase());
+    }
+}

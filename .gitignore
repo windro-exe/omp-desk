@@ -1,0 +1,17 @@
+node_modules
+dist
+target
+src-tauri/gen
+native/target
+*.exe
+*.apk
+*.idsig
+
+# Whoever has the key can sign updates of the Android app.
+*.jks
+
+# Notes, drafts and previews of the design; they show real folders and sessions.
+/design
+/omp-*.html
+/native/PROGRESS.md
+.claude

@@ -1,0 +1,32 @@
+# Push a tag such as v0.2.0, equal to the version in src-tauri/tauri.conf.json, to publish a release.
+# The APK is signed on the owner's computer and added with `gh release upload`; its key is never here.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      - run: npm run dist
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          cp src-tauri/target/release/omp-desk.exe out/omp-desk-portable.exe
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/omp-desk-setup.exe
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "omp desk $GITHUB_REF_NAME" --generate-notes --verify-tag
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber
