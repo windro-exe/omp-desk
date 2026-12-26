@@ -72,6 +72,11 @@ impl Drive {
                 raw.events.push(Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, n[2]), phase: TouchPhase::Move, source: MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
                 wait = 400;
             }
+            // One click of a real wheel.
+            "notch" => {
+                self.at = pos2(n[0], n[1]);
+                raw.events.push(Event::MouseWheel { unit: MouseWheelUnit::Line, delta: vec2(0.0, n[2]), phase: TouchPhase::Move, source: MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+            }
             "type" => raw.events.push(Event::Text(rest.replace("\\n", "\n"))),
             "key" => {
                 let mut m = Modifiers::NONE;

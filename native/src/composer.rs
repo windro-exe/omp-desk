@@ -109,7 +109,6 @@ pub struct Composer {
     /// The text the suggestions were made for, or that you shut them on.
     asked: Option<(String, usize)>,
     past: Option<usize>,
-    attach: crate::attach::Attach,
     find: String,
     picker: well::Picker,
     dial: well::Dial,
@@ -292,6 +291,9 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
     c.set_clip_rect(area.expand2(vec2(4.0, 2.0)));
     let hint = if !v.asks.is_empty() { "Answer above, or say it here" } else if running { "Add something, or press Esc to stop" } else if v.vibe() { "Give a direction" } else if on(v, "planModeEnabled") { "What should be planned?" } else { "What next?" };
     let out = ScrollArea::vertical().id_salt("entry").max_height(lines).show(&mut c, |ui| write_in(ui, kit, id, &mut text, hint, 14.0, inner - 16.0, true)).inner;
+    // Tab completes and never walks off to the buttons. An empty box lets it go, and Shift with Tab always does.
+    let tab = !text.is_empty() && !ctx.input(|i| i.modifiers.shift);
+    ctx.memory_mut(|m| m.set_focus_lock_filter(id, EventFilter { tab, horizontal_arrows: true, vertical_arrows: true, escape: true }));
     if out.response.response.has_focus() && let Some(pic) = ctx.input(|i| i.events.iter().find_map(|e| if let Event::PasteImage(p) = e { Some(p.clone()) } else { None })) {
         let (h, view) = (kit.hand.clone(), v.id.clone());
         kit.later(move |_, _, _| crate::attach::pasted(&h, pic, move |d, i| if let Some(v) = d.view_mut(&view) { v.images.push(i) }));
@@ -339,7 +341,8 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
     let y = r.max.y - 30.0;
     let clip = button(ui, kit, pos2(r.min.x + 30.0, y), 36.0, "paperclip", "Attach");
     if clip.clicked() {
-        s.tab = if s.tab == Some("attach") { None } else { Some("attach") };
+        let id = v.id.clone();
+        crate::attach::offer(kit, clip.rect.left_top() + vec2(0.0, -88.0), v.cwd.clone(), move |d, t| if let Some(v) = d.view_mut(&id) { crate::attach::toggle(&mut v.images, &mut v.extras, t) });
     }
     if button(ui, kit, pos2(r.min.x + 68.0, y), 36.0, "square-slash", "Commands (/)").clicked() {
         if text.is_empty() {
@@ -958,10 +961,6 @@ fn page(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, tab: &
                     _ => kit.later(move |h, d, _| crate::beside::talk(h, d, &id)),
                 }
             }
-        }
-        "attach" => {
-            let id = v.id.clone();
-            crate::attach::page(ui, kit, d, &mut s.attach, &v.cwd, &v.extras, w, move |d, x| if let Some(v) = d.view_mut(&id) { crate::attach::toggle(&mut v.images, &mut v.extras, x) });
         }
         _ => if well::session(ui, kit, v, w) {
             s.tab = None;

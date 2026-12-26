@@ -188,10 +188,6 @@ textarea { resize: vertical; display: block; }
 :is(.live, .row).here { isolation: isolate; }
 .live-open { overflow: hidden; display: flex; align-items: center; gap: 12px; width: 100%; min-height: calc(50px * var(--room)); padding: 6px 12px; border-radius: 14px; }
 .live-text { position: relative; min-width: 0; flex: 1; }
-/* The session's own emblem, printed large behind its row. */
-.live-open .print { position: absolute; z-index: -1; right: -26px; top: 50%; margin-top: -56px; color: var(--fg); opacity: .09; mask: linear-gradient(90deg, transparent, #000 55%, transparent 76%); transition: opacity .4s, transform 1.2s var(--spring); }
-.live-open:hover .print { opacity: .16; }
-.live:is(.busy, .ask, .done) .print { opacity: .26; }
 .live-text b, .live-text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-text b { font-weight: 540; }
 .live.ask .live-text small { color: var(--warning); }
@@ -200,15 +196,13 @@ textarea { resize: vertical; display: block; }
 .group { margin-top: 18px; }
 .group h2 { display: flex; align-items: center; gap: 2px; padding: 0 12px; font-size: 1rem; font-weight: 540; color: var(--ink2); }
 .group h2 button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 32px; }
-.group h2 .island { flex: none; margin: 0 5px; transition: transform .6s var(--spring); }
-.group h2:hover .island { transform: rotate(90deg); }
-.closed h2 .island { opacity: .55; }
+.group h2 button:first-child > .icon:first-child { flex: none; margin: 0 6px; color: var(--ink3); opacity: 1; transform: none; }
 .group h2 button:first-child:hover { color: var(--fg); }
 .group h2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group h2 .icon { opacity: 0; transition: transform .5s var(--spring), opacity .15s; }
 .group h2 .icon-button { width: 28px; height: 28px; margin-right: -4px; }
 .group h2:is(:hover, :focus-within) .icon, .closed h2 button:first-child .icon { opacity: 1; }
-.closed h2 button:first-child .icon { transform: rotate(-90deg); }
+.closed h2 button:first-child > .icon:last-child { transform: rotate(-90deg); }
 .group > .fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .46s var(--firm), opacity .24s, visibility 0s; }
 .group.closed > .fold { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition-delay: 0s, 0s, .4s; }
 .group > .fold > * { min-height: 0; overflow: hidden; }
@@ -218,7 +212,7 @@ textarea { resize: vertical; display: block; }
 .when { flex: none; display: grid; place-items: center; width: 28px; }
 .when::before { content: ''; width: calc(3px + 7px * var(--k)); aspect-ratio: 1; border-radius: 50%; background: var(--ink2); opacity: calc(.45 + .55 * var(--k)); transition: scale .45s var(--lively), background .2s, opacity .2s; }
 .row:is(:hover, .here) .when::before { scale: 1.35; background: var(--accent); opacity: 1; }
-.rail :is(.when, .print) { display: none; }
+.rail .when { display: none; }
 .row-open span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: transform .4s var(--spring), color .15s; }
 .row-open:hover span { color: var(--fg); transform: translateX(2px); }
 .row.here span { color: var(--fg); }
@@ -1747,7 +1741,7 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 .drum li { position: absolute; inset: calc(50% - 15px) 0 auto; height: 30px; line-height: 30px; color: var(--ink3); backface-visibility: hidden; transform-origin: 0 50% -64px; transform: rotateX(calc(var(--d) * -25deg)); transition: transform .8s .4s var(--spring), color .4s .4s, opacity .3s .4s; }
 .drum li span { position: relative; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drum .on { color: var(--fg); font-size: 1.14rem; font-weight: 540; } .drum .far { opacity: 0; }
-.drum li span::after { content: ''; position: absolute; left: 0; top: 50%; width: 100%; height: 3px; background: radial-gradient(circle, currentColor 1px, transparent 1.4px) 0 0 / 5px 3px repeat-x; clip-path: inset(0 100% 0 0); transition: clip-path .4s; } .drum .completed span::after { clip-path: inset(0); }
+.drum li .icon { flex: none; margin-left: 8px; vertical-align: -2px; color: var(--toolDiffAdded); }
 .drum:is(:hover, :focus-visible) li { transition-delay: 0s; } .drum small { color: var(--ink3); font-variant-numeric: tabular-nums; } .drum.full svg { fill: var(--toolDiffAdded); }
 .drum.slim { height: 40px; } .drum.slim svg { width: 26px; height: 26px; justify-self: center; } .drum.slim li:not(.on) { opacity: 0; } .drum.slim ol { mask: none; }
 .td-pop { position: absolute; z-index: 6; left: 0; right: 0; bottom: 100%; max-height: 46vh; overflow-y: auto; padding: 14px 16px; border-radius: 16px; background: var(--lift2); box-shadow: var(--shade); animation: swap .4s var(--spring); }

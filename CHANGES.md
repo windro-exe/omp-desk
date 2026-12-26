@@ -2,6 +2,17 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.2 (26 December 2026)
+
+- On the computer the mouse wheel glides: the page speeds up, runs on and comes to rest, and the chat follows new text the same way.
+- Opening "3 steps" while omp is working no longer makes the chat jump. The row you press stays where it is.
+- The paperclip opens the file window of Windows, for files and pictures or for a folder. Links go straight into the message.
+- Tab completes the text and no longer jumps to the buttons while something is written.
+- Todos: no dotted line through finished ones, and a finished list is gone with your next message.
+- Projects have a folder as their sign, so they no longer look like a session at work, and nothing is drawn behind the sessions any more.
+- The phone window also lists phones that run an older version of omp.
+- Scroll bars are thin and stay inside their cards.
+
 ## 0.6.1 (26 December 2026)
 
 - Phone: long descriptions of skills and plugins no longer run over the card beside them.

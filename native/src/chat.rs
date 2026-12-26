@@ -219,6 +219,24 @@ impl Talk<'_> {
     }
 }
 
+/// What opens under a row grows out of it, and goes back into it.
+fn unfold(ui: &mut Ui, kit: &mut Kit, key: &str, open: bool, w: f32, draw: impl FnOnce(&mut Ui, &mut Kit)) {
+    let k = ui.ctx().animate_bool_with_time(Id::unique(("unfold", key)), open, if kit.moving { 0.24 } else { 0.0 });
+    if k == 0.0 {
+        return;
+    }
+    let k = k * k * (3.0 - 2.0 * k);
+    let at = ui.cursor().min;
+    let mut c = ui.new_child(UiBuilder::new().id_salt(key).max_rect(Rect::from_min_size(at, vec2(w, f32::INFINITY))));
+    let tall = kit.kept.tall.get(key).map_or(0.0, |t| t.1);
+    if k < 1.0 {
+        c.set_clip_rect(ui.clip_rect().intersect(Rect::everything_above(at.y + tall * k)));
+    }
+    draw(&mut c, kit);
+    let tall = c.cursor().min.y - at.y;
+    kit.kept.tall.insert(key.into(), (0, tall));
+    ui.allocate_space(vec2(w, tall * k));
+}
 /// Steps that follow each other, as one. What failed stays in sight, and so do the last command and whatever is going on.
 fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
     let look = kit.look;
@@ -271,9 +289,7 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
         if hit.clicked() {
             kit.turn(&key, !open);
         }
-        if open {
-            list.iter().filter(|s| !stays(**s)).for_each(|s| t.one(ui, kit, s.0, s.1));
-        }
+        unfold(ui, kit, &key, open, t.w, |ui, kit| list.iter().filter(|s| !stays(**s)).for_each(|s| t.one(ui, kit, s.0, s.1)));
     }
     list.iter().filter(|s| !folds || stays(**s)).for_each(|s| t.one(ui, kit, s.0, s.1));
 }
@@ -683,11 +699,15 @@ pub struct Scroll {
     was_back: Option<usize>,
     /// How tall everything was before older messages came in on top.
     older: Option<(usize, f32)>,
-    /// How far down the reader is: what folds below must not pull the page away.
+    /// How far down the reader is: what folds below must not pull the page away. At the end it glides after what is new.
     low: f32,
+    /// How tall the conversation itself was, and until when it may settle after opening.
+    tall: f32,
+    fresh: Option<f64>,
+    /// Something was opened or closed by hand: when to see whether the end is still in sight.
+    peek: Option<f64>,
     held: std::collections::HashSet<String>,
     at: f32,
-    jump: Option<f32>,
     /// How much the stage beside the conversation covers, from its lower end up.
     pub over: f32,
 }
@@ -722,18 +742,25 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
     }
     let mut child = ui.new_child(UiBuilder::new().id_salt(("talk", &v.id)).max_rect(area));
     child.set_clip_rect(area);
-    let mut scroll = ScrollArea::vertical().id_salt("talk").auto_shrink(false).stick_to_bottom(s.stuck && s.back.is_none());
-    if let Some(to) = s.jump.take() {
-        scroll = scroll.vertical_scroll_offset(to);
-    }
+    let mut scroll = ScrollArea::vertical().id_salt("talk").auto_shrink(false);
     let count = items.len();
     if let Some((n, tall)) = s.older.filter(|o| count > o.0) {
         // Older messages came in above: what you read stays where it was.
         let extra: f32 = items[..count - n].iter().map(|i| kit.kept.tall.get(&i.key).map_or(0.0, |t| t.1)).sum();
         if extra > 0.0 {
             scroll = scroll.vertical_scroll_offset(tall + extra);
+            (s.low, s.tall) = (s.low + extra, s.tall + extra);
             s.older = None;
         }
+    }
+    let follows = s.stuck && s.back.is_none();
+    let fresh = kit.now < *s.fresh.get_or_insert(kit.now + 0.5);
+    if follows {
+        let end = s.tall.max(area.height());
+        let left = end - s.low;
+        // Far away it goes there at once: nobody can read what would rush past.
+        s.low = if fresh || !kit.moving || left.abs() < 0.5 || left > area.height() { end } else { ui.ctx().request_repaint(); end - left * (-15.0 * ui.input(|i| i.stable_dt).min(0.05)).exp() };
+        scroll = scroll.vertical_scroll_offset(s.low - area.height());
     }
     if s.stuck && !s.held.is_empty() {
         s.held.clear();
@@ -741,6 +768,7 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
     }
     kit.kept.away = !s.stuck;
     kit.kept.held = std::mem::take(&mut s.held);
+    let before = kit.kept.turns;
     let out = scroll.show(&mut child, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let whole = ui.max_rect();
@@ -852,9 +880,8 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
                 }
             }
             ui.add_space(32.0);
-            if !s.stuck {
-                ui.add_space((s.low - (ui.cursor().min.y - whole.min.y)).max(0.0));
-            }
+            s.tall = ui.cursor().min.y - whole.min.y;
+            ui.add_space((s.low - s.tall).max(0.0));
         });
 
         // Notes stand level with what they are about, below the note before them, and may rise a little to stay clear of the stage.
@@ -884,7 +911,9 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
     kit.kept.away = false;
     let (offset, most) = (out.state.clamped_offset().y, (out.content_size.y - out.inner_rect.height()).max(0.0));
     let left = most - offset;
-    s.low = offset + out.inner_rect.height();
+    if !follows || wheel != 0.0 {
+        s.low = offset + out.inner_rect.height();
+    }
     // Without the wheel only the bar can move the page.
     let pulled = offset - s.at;
     s.at = offset;
@@ -894,9 +923,19 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
     } else if left < 24.0 && (wheel < 0.0 || bar && pulled > 0.0) {
         s.stuck = true;
     }
+    // The row that was pressed stays where it is. If the end is still in sight afterwards, the page follows again.
+    if kit.kept.turns != before {
+        (s.stuck, s.peek) = (false, Some(kit.now + 0.35));
+    }
+    if let Some(t) = s.peek {
+        if kit.now > t {
+            s.peek = None;
+            s.stuck |= s.back.is_none() && s.tall <= s.low + 24.0;
+        }
+        ui.ctx().request_repaint();
+    }
     s.end = s.stuck || s.end && left <= 320.0;
-    if s.stuck && left > 1.0 {
-        s.jump = Some(most);
+    if s.stuck && (s.tall.max(area.height()) - s.low).abs() > 0.5 {
         ui.ctx().request_repaint();
     }
     if offset < 400.0 && v.more && !v.loading && !items.is_empty() {
@@ -940,13 +979,21 @@ pub struct Drum {
     by: i64,
     sum: f32,
     now: usize,
+    /// The session whose todos were seen unfinished in this run.
+    seen: Option<String>,
 }
 /// The todos on a drum. It turns to the next one as each is done; the wheel turns it to look around. Its height comes back.
 pub fn drum(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Drum, bottom: f32, x: f32, w: f32, end: bool) -> f32 {
     let look = kit.look;
     let tasks: Vec<&Value> = v.todos.iter().flat_map(|p| p["tasks"].as_array().into_iter().flatten()).filter(|t| t["status"] != "abandoned").collect();
     let done = tasks.iter().filter(|t| t["status"] == "completed").count();
-    if tasks.is_empty() || kit.kept.panel == Some("todos") || done == tasks.len() && !v.busy() {
+    if done < tasks.len() {
+        s.seen = Some(v.id.clone());
+    } else if !v.busy() {
+        s.seen = None;
+    }
+    // A finished list stays to the end of the run that finished it; the next question has nothing to do with it.
+    if tasks.is_empty() || kit.kept.panel == Some("todos") || done == tasks.len() && s.seen.as_ref() != Some(&v.id) {
         return 0.0;
     }
     let now = tasks.iter().position(|t| t["status"] == "in_progress").or_else(|| tasks.iter().position(|t| t["status"] != "completed")).unwrap_or(tasks.len() - 1);
@@ -960,7 +1007,7 @@ pub fn drum(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Drum, bottom: f32, x: 
     let hit = press(ui, r, "drum", &format!("{done} of {} done", tasks.len()));
     if hit.hovered() {
         s.sum -= ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta).y);
-        if s.sum.abs() > 40.0 {
+        if s.sum.abs() > 80.0 {
             s.by += s.sum.signum() as i64;
             s.sum = 0.0;
         }
@@ -994,13 +1041,9 @@ pub fn drum(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Drum, bottom: f32, x: 
         let c = crate::theme::blend(look.ink3, look.fg, near).gamma_multiply(fade * (0.45 + 0.55 * near.max(0.2)));
         let yy = y + a.sin() * 72.0;
         let on = i as i64 == at;
-        let text = cut(&p, pos2(left, yy), t["content"].as_str().unwrap_or_default(), if on { mid(16.0) } else { sans(14.0) }, c, room);
+        let text = cut(&p, pos2(left, yy), t["content"].as_str().unwrap_or_default(), if on { mid(16.0) } else { sans(14.0) }, c, room - 24.0);
         if t["status"] == "completed" {
-            let mut q = text.min.x + 2.5;
-            while q < text.max.x {
-                p.circle_filled(pos2(q, yy), 1.0, c);
-                q += 5.0;
-            }
+            art::icon(&p, "check", pos2(text.max.x + 15.0, yy), 14.0, look.good.gamma_multiply(fade * (0.45 + 0.55 * near)));
         }
     }
     let open = kit.is_open("drum", false);

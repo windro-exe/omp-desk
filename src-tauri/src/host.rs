@@ -161,6 +161,11 @@ fn origin(typed: &str) -> Result<String, String> {
 /// Strangers can knock at a public address: this many at once may be without a proven key.
 static KNOCKING: Semaphore = Semaphore::const_new(16);
 
+/// How a phone is listed that has only the shared key, as omp before 0.6 leaves it. A name that no phone can give itself.
+fn by_code(name: &Value) -> String {
+    format!("by code {}", name.as_str().unwrap_or_default())
+}
+
 impl Config {
     fn file() -> PathBuf {
         sessions::agent_dir().join("desk.json")
@@ -398,11 +403,10 @@ impl Host {
         // Every paired one, with whether it is here now: with omp open, or only its background part.
         let here: Vec<(Value, bool)> = self.clients.lock().unwrap().values().filter_map(|c| Some((c.phone.clone()?, c.watch.load(Ordering::Relaxed)))).collect();
         let mut phones: Vec<Value> = self.config.lock().unwrap().phones.iter().map(|p| {
-            let mine = |watch: bool| here.iter().filter(move |(v, w)| v["id"] == *p.id && *w == watch).filter_map(|(v, _)| v["since"].as_u64()).min();
+            let mine = |watch: bool| here.iter().filter(move |(v, w)| (v["id"] == *p.id || v["id"].is_null() && by_code(&v["name"]) == p.id) && *w == watch).filter_map(|(v, _)| v["since"].as_u64()).min();
             let open = mine(false);
             json!({ "id": p.id, "name": p.name, "app": p.app, "on": open.is_some(), "watch": mine(true).is_some(), "since": open.unwrap_or(p.seen) })
         }).collect();
-        phones.extend(here.iter().filter(|(v, _)| v["id"].is_null()).map(|(v, _)| { let mut v = v.clone(); v["on"] = json!(true); v }));
         phones.sort_by_key(|p| (p["on"] != true, p["watch"] != true, std::cmp::Reverse(p["since"].as_u64())));
         json!({ "on": on, "address": address, "port": port(), "links": links, "phones": phones })
     }
@@ -979,7 +983,7 @@ impl Host {
                 {
                     let mut config = self.config.lock().unwrap();
                     config.key = link::random();
-                    config.phones.retain(|p| Some(p.id.as_str()) != id);
+                    config.phones.retain(|p| Some(p.id.as_str()) != id && !p.id.contains(' '));
                     config.save()?;
                 }
                 self.clients.lock().unwrap().retain(|_, c| c.phone.as_ref().is_none_or(|p| p["id"].is_string() && p["id"].as_str() != id));
@@ -998,7 +1002,7 @@ impl Host {
                 let (name, app) = (phone["name"].as_str().unwrap_or_default().to_string(), phone["app"] == true);
                 drop(clients);
                 let mut config = self.config.lock().unwrap();
-                config.phones.retain(|p| p.id != id);
+                config.phones.retain(|p| p.id != id && p.id != by_code(&json!(name)));
                 if config.phones.len() >= 50 {
                     let old = config.phones.iter().enumerate().min_by_key(|(_, p)| p.seen).map(|(i, _)| i);
                     old.map(|i| config.phones.remove(i));
@@ -1203,6 +1207,15 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
         host.clients.lock().unwrap().remove(&client);
         return None;
     }
+    if remote && who.is_none() {
+        let (name, app) = device(agent);
+        let mut config = host.config.lock().unwrap();
+        let id = by_code(&json!(name));
+        config.phones.retain(|p| p.id != id);
+        // Nobody is told this key: it only keeps the place.
+        config.phones.push(Phone { id, key: link::random(), name, app, seen: now_ms() });
+        let _ = config.save();
+    }
     let writer = tokio::spawn(async move {
         // Tunnels hang up on a connection that says nothing; Cloudflare does so after 100 seconds.
         let mut pulse = tokio::time::interval(Duration::from_secs(30));
@@ -1261,7 +1274,7 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
         }
     }
     let left = host.clients.lock().unwrap().remove(&client).and_then(|c| c.phone);
-    if let Some(id) = left.as_ref().and_then(|p| p["id"].as_str()) {
+    if let Some(id) = left.map(|p| p["id"].as_str().map_or_else(|| by_code(&p["name"]), String::from)) {
         let mut config = host.config.lock().unwrap();
         if let Some(p) = config.phones.iter_mut().find(|p| p.id == id) {
             p.seen = now_ms();

@@ -146,14 +146,16 @@ export function Drum(p: { v: View }) {
 	const wheel = (n: HTMLElement) => { let sum = 0; n.addEventListener('wheel', e => { e.preventDefault(); sum += e.deltaY; if (Math.abs(sum) > 40) (turn(Math.sign(sum)), (sum = 0)) }, { passive: false }) }
 	const keys = (e: KeyboardEvent) => { const n = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (n) (e.preventDefault(), turn(n)); else if (e.key === 'Escape' && open()) (e.stopPropagation(), setOpen(false)) }
 	const part = () => done() / (tasks().length || 1)
+	// A finished list stays to the end of the run that finished it; the next question has nothing to do with it.
+	const fresh = createMemo<boolean>(was => part() < 1 || (was && busy(p.v)), false)
 	return (
 		<aside class="drum-box" aria-label="Todos">
-			<Show when={tasks().length && panel() !== 'todos' && (part() < 1 || busy(p.v))}>
+			<Show when={tasks().length && panel() !== 'todos' && fresh()}>
 				<Show when={open()}><div class="td-pop"><Todos phases={p.v.todos} /></div></Show>
 				<button ref={wheel} type="button" class="drum" classList={{ slim: !atEnd(), full: part() === 1 }} aria-expanded={open()} aria-label={`${done()} of ${tasks().length} done. ${tasks()[now()]?.content}`} onClick={() => setOpen(!open())} onKeyDown={keys} onPointerLeave={() => setBy(0)} onBlur={() => setBy(0)}>
 					<Show when={`${done()}`} keyed><svg viewBox={`0 0 ${N} ${N}`} aria-hidden="true"><path class="dark" d={moon(part(), false)} /><path d={moon(part(), true)} /></svg></Show>
 					<ol aria-hidden="true"><For each={tasks()}>{(t, i) => (
-						<li class={t.status} classList={{ far: Math.abs(i() - at()) > 1, on: i() === at() }} style={{ '--d': i() - at() }}><span>{t.content}</span></li>
+						<li class={t.status} classList={{ far: Math.abs(i() - at()) > 1, on: i() === at() }} style={{ '--d': i() - at() }}><span>{t.content}</span><Show when={t.status === 'completed'}><Icon name="check" size={14} /></Show></li>
 					)}</For></ol>
 					<small>{part() === 1 ? 'All done' : `${done()} of ${tasks().length}`}</small>
 				</button>

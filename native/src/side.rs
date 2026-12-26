@@ -262,7 +262,7 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
                 let (_, r) = ui.allocate_space(vec2(w, 32.0));
                 let inside = ui.rect_contains_pointer(r);
                 let hit = press(ui, r.with_max_x(r.max.x - 34.0), ("group", g.cwd), name);
-                art::island(ui.painter(), pos2(r.min.x + 26.0, r.center().y), 18.0, g.cwd, look.ink2.gamma_multiply(if closed { 0.55 } else { 1.0 }), None);
+                art::icon(ui.painter(), if closed { "folder" } else { "folder-open" }, pos2(r.min.x + 26.0, r.center().y), 16.0, if hit.hovered() { look.fg } else { look.ink3 });
                 let end = cut(ui.painter(), pos2(r.min.x + 52.0, r.center().y), name, mid(14.0), if hit.hovered() { look.fg } else { look.ink2 }, w - 120.0).max.x;
                 if inside || closed {
                     arrow(ui, pos2(end + 18.0, r.center().y), !closed, hit.id, look.ink3);
@@ -484,9 +484,6 @@ impl Row {
             art::island(ui.painter(), r.center(), 28.0, seed, color, beat);
             hit.clone().on_hover_text(&name);
         } else {
-            // The session's own emblem, printed large behind its row.
-            let faint = if busy || a.is_some() || done { 0.2 } else if inside { 0.14 } else { 0.07 };
-            art::island(&ui.painter().with_clip_rect(ui.clip_rect().intersect(r)), pos2(r.max.x - 40.0, y), 112.0, seed, look.fg.gamma_multiply(faint), None);
             art::island(ui.painter(), pos2(r.min.x + 26.0, y), 28.0, seed, color, beat);
             let room = w - 64.0 - if inside { 30.0 } else { 0.0 };
             cut(ui.painter(), pos2(r.min.x + 52.0, y - 9.5), &name, mid(14.0), look.fg, room);

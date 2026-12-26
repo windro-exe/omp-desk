@@ -281,7 +281,7 @@ impl Map {
         if let Some(p) = free {
             let (roll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
             if roll != 0.0 || pinch != 1.0 {
-                self.zoom(&l, p, self.cam.z * (roll as f64 * 0.003).exp() * pinch as f64, least, field, now);
+                self.zoom(&l, p, self.cam.z * (roll as f64 * 0.0014).exp() * pinch as f64, least, field, now);
             }
         }
         if keys && ui.memory(|m| m.focused().is_none()) {

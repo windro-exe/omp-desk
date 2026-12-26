@@ -810,7 +810,8 @@ pub fn sheet(ui: &Ui, kit: &mut Kit, key: &str, width: f32, draw: impl FnOnce(&m
         ui.painter().rect_filled(r, 20.0, look.lift);
         let mut c = ui.new_child(UiBuilder::new().id_salt("body").max_rect(r.shrink(2.0)));
         c.spacing_mut().item_spacing = Vec2::ZERO;
-        ScrollArea::vertical().id_salt("body").auto_shrink(false).show(&mut c, |ui| {
+        // The bar keeps clear of the round corners.
+        ScrollArea::vertical().id_salt("body").auto_shrink(false).scroll_bar_rect(r.shrink2(vec2(2.0, 18.0))).show(&mut c, |ui| {
             let from = ui.cursor().min + vec2(22.0, 22.0);
             let mut c = ui.new_child(UiBuilder::new().id_salt("in").max_rect(Rect::from_min_size(from, vec2(size.x - 48.0, 9000.0))));
             draw(&mut c, kit, size.x - 48.0);

@@ -14,6 +14,7 @@ mod desk;
 mod drive;
 mod fonts;
 mod form;
+mod glide;
 mod guide;
 #[cfg(windows)]
 mod hold;
@@ -93,6 +94,7 @@ struct App {
     settings: settings::Settings,
     themes: settings::Themes,
     sheets: pages::Sheets,
+    glide: glide::Glide,
     plugs: plugs::Plugs,
     bench: bench::Bench,
     map: map::Map,
@@ -143,6 +145,7 @@ impl App {
         let picked: std::sync::Arc<std::sync::Mutex<String>> = std::sync::Arc::default();
         cc.egui_ctx.add_plugin(Picks(picked.clone()));
         Self {
+            glide: Default::default(),
             hand, app, kept: Kept { picked, panel: Some(prefs.drawer.as_str()).filter(|p| !p.is_empty()).map(plugs::known), ..Kept::default() }, settings: Default::default(), themes: Default::default(), sheets: Default::default(), plugs: Default::default(), bench: Default::default(), map: Default::default(), letters: (prefs.sans.clone(), prefs.mono.clone()), of: (prefs.theme.clone(), prefs.accent.clone(), 0), look, start, bag: Default::default(), side: Default::default(), talk: Default::default(),
             split: None, other: Default::default(), cross: Default::default(), ended: Default::default(), wide: 0.0, providers: false, page: "", home: true, saved: prefs, changed: None,
             #[cfg(debug_assertions)]
@@ -284,7 +287,7 @@ fn dress(ctx: &Context, look: &theme::Look) {
             w.fg_stroke.color = look.ink3.gamma_multiply(0.6);
         }
         s.spacing.item_spacing = Vec2::ZERO;
-        s.spacing.scroll = style::ScrollStyle { bar_width: 6.0, floating_width: 3.0, floating_allocated_width: 0.0, ..style::ScrollStyle::floating() };
+        s.spacing.scroll = style::ScrollStyle { bar_width: 7.0, floating_width: 4.0, bar_outer_margin: 4.0, active_background_opacity: 0.0, interact_background_opacity: 0.0, active_handle_opacity: 0.45, interact_handle_opacity: 0.9, ..style::ScrollStyle::floating() };
         s.interaction.tooltip_delay = 0.35;
     });
 }
@@ -310,6 +313,7 @@ impl eframe::App for App {
             d.feed(ctx, raw, &self.hand);
         }
         aside(raw, &mut self.kept, self.page == "map");
+        self.glide.feed(raw, self.saved.moving());
     }
     /// Runs even while the window is hidden or minimised.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
@@ -349,6 +353,9 @@ impl eframe::App for App {
         #[cfg(windows)]
         if !held {
             unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() };
+        }
+        if self.glide.runs() {
+            ctx.request_repaint();
         }
         let state = self.hand.desk.clone();
         let mut d = state.lock().unwrap();

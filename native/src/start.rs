@@ -31,7 +31,6 @@ enum Pick {
     None,
     Model,
     Folder,
-    Attach,
 }
 pub struct Start {
     pub sky: Arc<Mutex<sky::Sky>>,
@@ -50,7 +49,6 @@ pub struct Start {
     pub folder: String,
     pub images: Vec<Image>,
     pub extras: Vec<Extra>,
-    attach: crate::attach::Attach,
     desk: Rect,
 }
 /// What the attachments of a session that is not there yet are put into, once the drawing is done.
@@ -58,7 +56,7 @@ pub type Bag = Arc<Mutex<Vec<crate::attach::Take>>>;
 
 impl Start {
     pub fn new(colours: [[f32; 3]; 3]) -> Self {
-        Self { sky: Arc::new(Mutex::new(sky::Sky::new(colours))), mode: 0, since: -1.0, hold: 0.0, from: None, switches: vec![], level: String::new(), model: String::new(), pick: Pick::None, find: String::new(), text: String::new(), folder: String::new(), images: vec![], extras: vec![], attach: Default::default(), desk: Rect::ZERO }
+        Self { sky: Arc::new(Mutex::new(sky::Sky::new(colours))), mode: 0, since: -1.0, hold: 0.0, from: None, switches: vec![], level: String::new(), model: String::new(), pick: Pick::None, find: String::new(), text: String::new(), folder: String::new(), images: vec![], extras: vec![], desk: Rect::ZERO }
     }
     fn model<'a>(&self, d: &'a Desk) -> Option<&'a Value> {
         let usual = d.settings["modelRoles"]["value"]["default"].as_str().unwrap_or_default();
@@ -246,7 +244,8 @@ impl Start {
         let row_y = field.max.y - 9.0 - 19.0;
         let clip = button(ui, kit, pos2(x + 28.0, row_y), 36.0, "paperclip", "Attach");
         if clip.clicked() {
-            self.pick = if self.pick == Pick::Attach { Pick::None } else { Pick::Attach };
+            let bag = bag.clone();
+            crate::attach::offer(kit, clip.rect.left_top() + vec2(0.0, -88.0), self.cwd(d), move |_, t| bag.lock().unwrap().push(t));
         }
         let mut sx = x + 50.0;
         let added = crate::plugs::added(kit);
@@ -303,7 +302,7 @@ impl Start {
             c.set_clip_rect(inner);
             c.spacing_mut().item_spacing = Vec2::ZERO;
             let from = c.cursor().min.y;
-            self.page(&mut c, kit, d, w - 36.0, bag);
+            self.page(&mut c, kit, d, w - 36.0);
             kit.kept.tall.insert("start page".into(), (0, c.min_rect().max.y - from));
         }
 
@@ -430,8 +429,8 @@ impl Start {
         }
     }
 
-    /// What opens in the box: models with a search, the folders used last, or what to attach.
-    fn page(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, w: f32, bag: &Bag) {
+    /// What opens in the box: models with a search, or the folders used last.
+    fn page(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, w: f32) {
         let look = kit.look;
         match self.pick {
             Pick::Model => {
@@ -440,10 +439,6 @@ impl Start {
                     self.model = m["selector"].as_str().unwrap_or_default().into();
                     self.pick = Pick::None;
                 }
-            }
-            Pick::Attach => {
-                let (cwd, bag) = (self.cwd(d), bag.clone());
-                crate::attach::page(ui, kit, d, &mut self.attach, &cwd, &self.extras, w, move |_, t| bag.lock().unwrap().push(t));
             }
             _ => {
                 let mut all = d.recent_folders();

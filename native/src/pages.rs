@@ -439,7 +439,9 @@ impl Sheets {
         let look = kit.look;
         let small = |ui: &mut Ui, kit: &Kit, t: &str| drop(words(ui, kit, say(t, sans(12.25), 17.8, look.ink3, w), 0.0));
         head(ui, kit, "Phone", "The same app on your phone, connected to this computer.", w);
-        let info = match kit.get("remote", json!({}), 3) {
+        // A phone may come or go while you look.
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        let info = match kit.get("remote", json!({}), 2) {
             None => return small(ui, kit, "Checking…"),
             Some(Err(e)) => return small(ui, kit, &e),
             Some(Ok(v)) => v,

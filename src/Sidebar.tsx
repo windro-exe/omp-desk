@@ -115,7 +115,6 @@ function Live(p: { t: Tab }) {
 	return (
 		<li class={`live ${tabMood(p.t)}${here() ? ' here' : ''}`} ref={el => offer(el, () => (s => (s ? menuFor(s)() : []))(sessionOf(p.t)))}>
 			<button type="button" class="live-open lit" data-hover aria-current={here() ? 'page' : undefined} data-tip={tabTitle(p.t)} data-side={wide() && !prefs.sidebar ? 'right' : 'down'} data-cut onPointerDown={e => carry(where(), tabTitle(p.t), seed(), e)} onClick={() => !carried() && open(where())}>
-				<Island class="print" seed={seed()} size={112} mood={tabMood(p.t)} />
 				<Island seed={seed()} size={28} mood={tabMood(p.t)} />
 				<span class="live-text">
 					<b>{tabTitle(p.t)}</b>
@@ -258,7 +257,7 @@ export function Sidebar() {
 										{ label: closed() ? 'Show sessions' : 'Hide sessions', icon: closed() ? 'chevron-down' : 'chevron-right', apart: true, run: () => toggle(cwd) },
 									])}>
 										<button type="button" aria-expanded={!closed()} data-tip={cwd} data-side="down" onClick={() => toggle(cwd)}>
-											<Island seed={cwd} size={18} />
+											<Icon name={closed() ? 'folder' : 'folder-open'} size={16} />
 											<span>{project(cwd)}</span>
 											<Icon name="chevron-down" size={13} />
 										</button>
