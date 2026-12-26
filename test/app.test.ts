@@ -281,7 +281,7 @@ test('steps gather over messages, up to what is said', async () => {
 	const says = (key: string, ...blocks: any[]) => ({ k: 'assistant', key, at: 1, blocks })
 	const items: any[] = [says('a', text, tool('1'), tool('2')), says('b', { t: 'thinking', text: 'hm' }, tool('3')), says('c', tool('4'), text, tool('5')), says('d', tool('6', 'task'))]
 	const run = (i: number, b: number) => runFrom(items, i, b)?.map(s => s.key)
-	assert.deepEqual(run(0, 1), ['1', '2', 'b:0', '3', '4'])
+	assert.deepEqual(run(0, 1), ['1', '2', '1:0', '3', '4'])
 	for (const [i, b] of [[0, 0], [0, 2], [1, 0], [2, 0], [3, 0]]) assert.equal(run(i, b), undefined)
 	assert.deepEqual(run(2, 2), ['5'])
 })

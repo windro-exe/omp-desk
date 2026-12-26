@@ -115,9 +115,10 @@ export function applyFrame(set: Set, f: any) {
 					let at = s.items.findLastIndex(i => i.key === f.messageId || i.key === item.key)
 					if (at >= 0 && f.type === 'message_start') return
 					if (live) Object.assign(item, { key: f.messageId, live })
-					if (at < 0) at = s.items.length
-					const entry = (s.items[at] as any)?.entry
-					s.items[at] = entry ? { ...item, entry } : item
+					if (at < 0) return void s.items.push(item)
+					// The same object goes on, so its row stays on the page with what you opened in it.
+					delete (s.items[at] as any).live
+					Object.assign(s.items[at], item, { entry: (s.items[at] as any).entry ?? (item as any).entry })
 				}),
 			)
 			return

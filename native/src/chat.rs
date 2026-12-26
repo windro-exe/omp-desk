@@ -163,7 +163,8 @@ impl Talk<'_> {
     fn one(&self, ui: &mut Ui, kit: &mut Kit, i: usize, b: usize) {
         let (blocks, live) = self.blocks(i);
         match &blocks[b] {
-            Block::Thinking(t) => thinking(ui, kit, &format!("{}:{b}", self.v.convo.items[i].key), t, live && b + 1 == blocks.len(), self.thinking, self.w, self.place),
+            // By time: the key changes when the message ends.
+            Block::Thinking(t) => thinking(ui, kit, &format!("{}:{b}", self.v.convo.items[i].at), t, live && b + 1 == blocks.len(), self.thinking, self.w, self.place),
             block => {
                 if let Some(c) = Call::of(block, &self.v.convo.tools, &self.v.agents, self.v.busy() && self.last == Some(i)) {
                     card::tool(ui, kit, c, self.tools, self.w, self.place);
@@ -178,10 +179,16 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
     let look = kit.look;
     let tool = |(i, b): (usize, usize)| if let Block::Tool { id, name, .. } = &t.blocks(i).0[b] { Some((id.as_str(), name.as_str(), t.v.convo.tools.get(id))) } else { None };
     let last = list.iter().rfind(|s| tool(**s).is_some());
-    let stays = |s: (usize, usize)| match tool(s) {
+    let key = |s: (usize, usize)| format!("{}:{}", t.v.convo.items[s.0].at, s.1);
+    let own = |s: (usize, usize)| match tool(s) {
         Some((_, name, run)) => card::failed(run) || Some(&s) == last && (name == "bash" || run.is_none_or(|r| r.state != Step::Done)),
         None => { let (blocks, live) = t.blocks(s.0); live && s.1 + 1 == blocks.len() }
     };
+    if kit.kept.away {
+        kit.kept.held.extend(list.iter().filter(|s| own(**s)).map(|s| key(*s)));
+    }
+    let kept: Vec<_> = list.iter().copied().filter(|s| own(*s) || kit.kept.held.contains(&key(*s))).collect();
+    let stays = |s: (usize, usize)| kept.contains(&s);
     let quiet: Vec<_> = list.iter().copied().filter(|s| tool(*s).is_some() && !stays(*s)).collect();
     let folds = quiet.len() > 1;
     if folds {
@@ -254,7 +261,8 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
     }
     let look = kit.look;
     let id = format!("card {key}");
-    let open = kit.is_open(&id, mode == "open" || mode == "live" && live);
+    let held = mode == "live" && kit.kept.held.contains(key);
+    let open = kit.is_open(&id, mode == "open" || mode == "live" && live || held);
     let top = ui.cursor().min;
     let (_, r) = ui.allocate_space(vec2(w, 36.0));
     let y = r.center().y;
@@ -276,10 +284,10 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
         return;
     }
     let wide = (w - 40.0).min(520.0);
-    if live {
+    if live || held {
         // The newest letters are still signs; they settle into words as the thought goes on.
         let n = bare.chars().count();
-        let from = bare.char_indices().nth(n.saturating_sub(if kit.moving { 18 } else { 0 })).map_or(bare.len(), |c| c.0);
+        let from = bare.char_indices().nth(n.saturating_sub(if kit.moving && live { 18 } else { 0 })).map_or(bare.len(), |c| c.0);
         let mut job = say(&bare[..from], sans(14.0), 21.0, look.ink2, wide);
         let t = (kit.beat() * 14.0) as usize;
         for (i, c) in bare[from..].chars().enumerate() {
@@ -618,6 +626,11 @@ pub struct Scroll {
     was_back: Option<usize>,
     /// How tall everything was before older messages came in on top.
     older: Option<(usize, f32)>,
+    /// How far down the reader is: what folds below must not pull the page away.
+    low: f32,
+    held: std::collections::HashSet<String>,
+    at: f32,
+    jump: Option<f32>,
     /// How much the stage beside the conversation covers, from its lower end up.
     pub over: f32,
 }
@@ -642,9 +655,17 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
     let goal = (s.back != s.was_back).then(|| s.back.and_then(|b| users.get(b))).flatten().copied();
     s.was_back = s.back;
 
+    // Read before the page takes it: only the reader leaves the end or comes back to it.
+    let wheel = if ui.rect_contains_pointer(area) { ui.input(|i| i.smooth_scroll_delta().y) } else { 0.0 };
+    if wheel > 0.0 {
+        s.stuck = false;
+    }
     let mut child = ui.new_child(UiBuilder::new().id_salt(("talk", &v.id)).max_rect(area));
     child.set_clip_rect(area);
     let mut scroll = ScrollArea::vertical().id_salt("talk").auto_shrink(false).stick_to_bottom(s.stuck && s.back.is_none());
+    if let Some(to) = s.jump.take() {
+        scroll = scroll.vertical_scroll_offset(to);
+    }
     let count = items.len();
     if let Some((n, tall)) = s.older.filter(|o| count > o.0) {
         // Older messages came in above: what you read stays where it was.
@@ -654,6 +675,12 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
             s.older = None;
         }
     }
+    if s.stuck && !s.held.is_empty() {
+        s.held.clear();
+        kit.kept.turns += 1;
+    }
+    kit.kept.away = !s.stuck;
+    kit.kept.held = std::mem::take(&mut s.held);
     let out = scroll.show(&mut child, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let whole = ui.max_rect();
@@ -765,6 +792,9 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
                 }
             }
             ui.add_space(32.0);
+            if !s.stuck {
+                ui.add_space((s.low - (ui.cursor().min.y - whole.min.y)).max(0.0));
+            }
         });
 
         // Notes stand level with what they are about, below the note before them, and may rise a little to stay clear of the stage.
@@ -790,14 +820,24 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
             kit.kept.tall.insert(key, (0, yy - 18.0 - y));
         }
     });
+    s.held = std::mem::take(&mut kit.kept.held);
+    kit.kept.away = false;
     let (offset, most) = (out.state.clamped_offset().y, (out.content_size.y - out.inner_rect.height()).max(0.0));
     let left = most - offset;
-    let moved = ui.input(|i| i.smooth_scroll_delta().y > 0.0 || i.pointer.primary_down());
-    if left < 24.0 {
-        (s.end, s.stuck) = (true, true);
-    } else if moved || s.back.is_some() {
+    s.low = offset + out.inner_rect.height();
+    // Without the wheel only the bar can move the page.
+    let pulled = offset - s.at;
+    s.at = offset;
+    let bar = ui.input(|i| i.pointer.primary_down()) && pulled != 0.0;
+    if s.back.is_some() || bar && pulled < 0.0 && left > 1.0 {
         s.stuck = false;
-        s.end = s.end && left <= 320.0;
+    } else if left < 24.0 && (wheel < 0.0 || bar && pulled > 0.0) {
+        s.stuck = true;
+    }
+    s.end = s.stuck || s.end && left <= 320.0;
+    if s.stuck && left > 1.0 {
+        s.jump = Some(most);
+        ui.ctx().request_repaint();
     }
     if offset < 400.0 && v.more && !v.loading && !items.is_empty() {
         s.older = Some((count, offset));
@@ -807,7 +847,7 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
     // The text fades out at both ends.
     fade(ui.painter(), Rect::from_min_size(area.min, vec2(area.width() - 12.0, 18.0)), look.bg, false);
     fade(ui.painter(), Rect::from_min_max(pos2(area.min.x, area.max.y - 22.0), pos2(area.max.x - 12.0, area.max.y)), look.bg, true);
-    if !s.stuck && s.back.is_none() && left > 60.0 {
+    if !s.stuck && s.back.is_none() {
         let r = Rect::from_center_size(pos2(x + w / 2.0, area.max.y - 31.0), Vec2::splat(38.0));
         let hit = press(ui, r, "to-end", "Jump to the latest message");
         let p = ui.painter();

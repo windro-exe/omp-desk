@@ -1,11 +1,11 @@
-import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
 import type { Block, Item } from './convo'
 import { Island, Swarm } from './line'
 import { Markdown } from './Markdown'
 import { Magic, Station, Thought } from './parts'
 import { moving, prefs } from './prefs'
 import { ShellCard } from './shell'
-import { isStep, KIND, Notes, runFrom, settle, Steps, type Note } from './sides'
+import { Away, isStep, KIND, Notes, runFrom, settle, Steps, type Note } from './sides'
 import { act, ask, busy, command, loadOlder, reload, setEditorText, toast, type View } from './store'
 import { Picture, ToolCard } from './tools'
 import { compact, Copy, duration, Icon, Menu, money, strip } from './ui'
@@ -60,7 +60,9 @@ function UserMessage(p: { v: View; item: Extract<Item, { k: 'user' }> }) {
 
 function Thinking(p: { text: string; live: boolean }) {
 	const [touched, setTouched] = createSignal<boolean>()
-	const open = () => touched() ?? (prefs.thinking === 'open' || (prefs.thinking === 'live' && p.live))
+	const away = useContext(Away)
+	const self = createMemo<boolean>(was => prefs.thinking === 'open' || (prefs.thinking === 'live' && (p.live || (!!was && away()))))
+	const open = () => touched() ?? self()
 	return (
 		<Show when={p.text.trim() || p.live}>
 			<section class="tool thinking" classList={{ live: p.live, open: open() }}>
@@ -71,7 +73,7 @@ function Thinking(p: { text: string; live: boolean }) {
 					<Icon name="chevron-down" size={13} class="turn" />
 				</button>
 				<Show when={open()}>
-					<Show when={p.live} fallback={<Markdown text={p.text} class="thought" />}><Thought text={p.text.replace(/\*\*/g, '')} live /></Show>
+					<Show when={p.live || (away() && prefs.thinking === 'live' && self())} fallback={<Markdown text={p.text} class="thought" />}><Thought text={p.text.replace(/\*\*/g, '')} live={p.live} /></Show>
 				</Show>
 			</section>
 		</Show>
@@ -253,8 +255,9 @@ export function Transcript(p: { v: View; cut?: number }) {
 		watch.observe(box)
 		onCleanup(() => watch.disconnect())
 	})
-	createEffect(on(() => p.v.id, () => (setStuck(true), queueMicrotask(bottom))))
-	createEffect(on(() => p.v.sending.length, n => n && (setStuck(true), queueMicrotask(() => bottom(true)))))
+	createEffect(on(() => p.v.id, (id, was) => id !== was && (setStuck(true), queueMicrotask(bottom))))
+	createEffect(on(() => p.v.sending.length, (n, was = 0) => n > was && (setStuck(true), queueMicrotask(() => bottom(true)))))
+	createEffect(() => stuck() && (inner.style.minHeight = ''))
 	createEffect(on(() => p.cut, cut => {
 		if (cut === undefined) return bottom()
 		const last = inner.querySelectorAll<HTMLElement>(':scope > [data-row]:not(.later) > .user')
@@ -262,11 +265,16 @@ export function Transcript(p: { v: View; cut?: number }) {
 	}, { defer: true }))
 
 	let seen = 0
+	let tall = 0
 	const onScroll = async () => {
-		// Only moving up leaves the end: a smooth scroll down passes through many places before it arrives.
-		const near = box.scrollHeight - box.scrollTop - box.clientHeight < 60
-		if (near || box.scrollTop < seen) setStuck(near)
-		seen = box.scrollTop
+		const [top, all, high] = [box.scrollTop, box.scrollHeight, box.clientHeight]
+		const left = all - top - high
+		// A thought that folds makes the page shorter and moves it too: only the reader leaves the end or comes back to it.
+		if (top < seen && all >= tall && left > 1) setStuck(false)
+		else if (top > seen && left < 60) setStuck(true)
+		;[seen, tall] = [top, all]
+		// What folds below must not pull away the page being read.
+		if (!stuck()) inner.style.minHeight = `${top + high}px`
 		if (box.scrollTop < 400 && p.v.more && !p.v.loading) {
 			const from = box.scrollHeight - box.scrollTop
 			await act(loadOlder(p.v.id))
@@ -280,7 +288,9 @@ export function Transcript(p: { v: View; cut?: number }) {
 					<Show when={p.v.loading}>
 						<p class="empty">{p.v.items.length ? 'Loading earlier messages…' : 'Opening the session…'}</p>
 					</Show>
-					<For each={p.v.items}>{(item, i) => <div data-row classList={{ later: i() >= (p.cut ?? Infinity) }}><Row v={p.v} item={item} at={i()} last={i() >= lastAssistant()} /></div>}</For>
+					<Away.Provider value={() => !stuck()}>
+						<For each={p.v.items}>{(item, i) => <div data-row classList={{ later: i() >= (p.cut ?? Infinity) }}><Row v={p.v} item={item} at={i()} last={i() >= lastAssistant()} /></div>}</For>
+					</Away.Provider>
 					<For each={p.v.sending}>
 						{text => (
 							<article class="user pending">

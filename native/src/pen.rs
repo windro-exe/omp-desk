@@ -31,6 +31,9 @@ pub struct Menu {
 pub struct Kept {
     /// What was opened or shut by hand, by its key.
     pub open: HashMap<String, bool>,
+    /// What was open while you read further up. It stays so until you are back at the end.
+    pub held: std::collections::HashSet<String>,
+    pub away: bool,
     /// How tall a row was, and for which content.
     pub tall: HashMap<String, (u64, f32)>,
     /// Goes up with everything that can change the height of a row.

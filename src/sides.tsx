@@ -1,5 +1,5 @@
 // What goes with a conversation, moved out of it: beside it where there is room, slim where there is not.
-import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, useContext, type JSX } from 'solid-js'
+import { createContext, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, useContext } from 'solid-js'
 import type { Block, Item } from './convo'
 import { Island, Lettering } from './line'
 import { Markdown } from './Markdown'
@@ -175,12 +175,15 @@ export function runFrom(items: Item[], i: number, b: number): Stop[] | undefined
 		for (; b < item.blocks.length; b++) {
 			const block = item.blocks[b]
 			if (!isStep(block)) return out
-			if (block.t !== 'text') out.push({ key: block.t === 'tool' ? block.id : `${item.key}:${b}`, block, item, at: b })
+			if (block.t !== 'text') out.push({ key: block.t === 'tool' ? block.id : `${item.at}:${b}`, block, item, at: b })
 		}
 		if (item.error) return out
 	}
 	return out
 }
+
+/** The reader is further up: until they are back at the end, nothing folds under their eyes. */
+export const Away = createContext<() => boolean>(() => false)
 
 /** Steps that follow each other, as one. What failed stays in sight, and so do the last command and whatever is going on. */
 export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop) => JSX.Element }) {
@@ -191,7 +194,9 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop) => JSX.E
 	const stays = (s: Stop) => s.block.t === 'tool'
 		? run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode || (s === last() && (s.block.name === 'bash' || run(s)?.state !== 'done'))
 		: !!s.item.live && s.at === s.item.blocks.length - 1
-	const quiet = createMemo(() => p.list.filter(s => s.block.t === 'tool' && !stays(s)))
+	const away = useContext(Away)
+	const kept = createMemo<Set<string>>(was => new Set(p.list.filter(s => stays(s) || (away() && was.has(s.key))).map(s => s.key)), new Set())
+	const quiet = createMemo(() => p.list.filter(s => s.block.t === 'tool' && !kept().has(s.key)))
 	const folds = () => quiet().length > 1
 	const ms = () => quiet().reduce((n, s) => { const r = run(s); return n + (r?.result?.details?.wallTimeMs ?? (r?.ended && r.started ? r.ended - r.started : 0)) }, 0)
 	const said = () => [...Map.groupBy(quiet(), s => (s.block as Extract<Block, { t: 'tool' }>).name)].map(([n, l]) => { const [v, one, many] = VERB[n] ?? [n.replace(/^mcp__/, '').replace(/_+/g, ' '), 'time', 'times']; return `${v} ${l.length} ${l.length === 1 ? one : many}` }).join(', ')
@@ -205,10 +210,10 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop) => JSX.E
 						<i aria-hidden="true"><For each={quiet().slice(0, 12).map(s => s.key)}>{() => <s />}</For></i>
 						<b>{quiet().length} steps</b><span>{said()}</span><Show when={ms() > 1000}><small>{duration(ms())}</small></Show><Icon name="chevron-down" size={13} class="turn" />
 					</button>
-					<Show when={open()}><div>{cards(() => p.list.filter(s => !stays(s)).map(s => s.key))}</div></Show>
+					<Show when={open()}><div>{cards(() => p.list.filter(s => !kept().has(s.key)).map(s => s.key))}</div></Show>
 				</section>
 			</Show>
-			{cards(() => (folds() ? p.list.filter(stays) : p.list).map(s => s.key))}
+			{cards(() => (folds() ? p.list.filter(s => kept().has(s.key)) : p.list).map(s => s.key))}
 		</>
 	)
 }
