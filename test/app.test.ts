@@ -285,3 +285,11 @@ test('steps gather over messages, up to what is said', async () => {
 	for (const [i, b] of [[0, 0], [0, 2], [1, 0], [2, 0], [3, 0]]) assert.equal(run(i, b), undefined)
 	assert.deepEqual(run(2, 2), ['5'])
 })
+
+test('the margin lands where it is let go or flicked to, and notes in a row stand together', async () => {
+	const { lands } = await vite.ssrLoadModule('/src/Margin.tsx')
+	assert.deepEqual([lands(0.6, 0), lands(0.4, 0), lands(0.1, 0.5), lands(0.9, -0.5)], [true, false, true, false])
+	const { notesAt } = await vite.ssrLoadModule('/src/sides.tsx')
+	const items = [{ k: 'user' }, { k: 'advice', notes: ['a'] }, { k: 'advice', notes: ['b', 'c'] }, { k: 'text' }]
+	assert.deepEqual([0, 1, 2, 3].map(i => notesAt(items, i).length), [0, 3, 0, 0])
+})

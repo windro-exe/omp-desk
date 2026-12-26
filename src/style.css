@@ -1084,6 +1084,25 @@ details.fold { padding-left: 6px; }
 .sx .sx-back:hover { background: var(--wash); color: var(--fg); }
 .sx .sx-back .icon { transform: rotate(180deg); }
 
+/* updates */
+.up { display: grid; justify-items: center; gap: 14px; max-width: 520px; margin: 0 auto; text-align: center; }
+.up > canvas { width: min(260px, 66vw); aspect-ratio: 1; margin-bottom: 4px; }
+.up .versions { display: flex; align-items: center; justify-content: center; gap: 16px; min-height: 36px; color: var(--ink3); }
+.up .versions .lettering:not(:last-child) { opacity: .45; }
+.sx .up h1 { font-size: 1.5rem; text-wrap: balance; }
+.up > p { color: var(--ink2); text-wrap: pretty; min-height: 1.5em; }
+.up > p.bad { color: var(--error); }
+.up .button { min-height: 44px; padding: 0 1.6em; border-radius: 14px; }
+.up section { justify-self: stretch; margin-top: 18px; padding: 22px 24px; border-radius: 20px; background: var(--lift); text-align: left; }
+.up section h2 { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 12px; color: var(--fg); }
+.up section time { color: var(--ink3); font-weight: 400; }
+.up section li { position: relative; padding: 5px 0 5px 20px; color: var(--ink2); line-height: 1.5; }
+.up section li::before { content: ''; position: absolute; left: 2px; top: calc(5px + .75em - 3px); width: 6px; height: 6px; border-radius: 6px; background: var(--accent); }
+.up small { color: var(--ink3); }
+.fresh { color: var(--fg); background: var(--wash); }
+.fresh .icon:first-child { color: var(--accent-text); }
+.fresh .icon:last-child { margin-left: auto; color: var(--ink3); }
+
 /* the sample */
 .sx-sample { padding: 24px; border-radius: 20px; background: var(--lift); overflow: hidden; }
 .sx-scene { display: grid; gap: 16px; animation: fade .4s; }
@@ -1727,10 +1746,38 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 	.route { --y: 22px; padding-left: 40px; } .route::before { left: 20px; }
 	.drum { height: 84px; gap: 14px; }
 }
+/* ---- the margin of a phone ---- */
+.margin, .edge { grid-area: 2 / 1; justify-self: end; }
+.margin { position: relative; z-index: 3; width: calc(82% + 14px); min-height: 0; display: flex; flex-direction: column; gap: 26px; padding: 18px 18px 18px 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-y; transform: translateX(calc(100% - 14px)); pointer-events: none; }
+.margin.open { pointer-events: auto; }
+.edge { z-index: 4; align-self: center; width: 24px; touch-action: pan-y; }
+.margin > div { display: grid; grid-template-columns: minmax(0, 1fr); padding-left: 46px; } .margin > div:empty { display: none; } .margin > .mg-crew { margin-block: auto; }
+.margin :is(.md, p, small, b, .link, .todos, .mg-pi) { opacity: var(--k, 0); } .margin .md * { opacity: 1; }
+/* At rest a peg is a plain dot; what it stands for shows as it travels home. */
+.margin .peg { flex: none; display: grid; place-items: center; will-change: transform; } .margin .peg > * { grid-area: 1 / 1; opacity: var(--k, 0); }
+:is(.mg-crew, .mg-todos) .peg::after { content: ''; grid-area: 1 / 1; width: 100%; height: 100%; border-radius: 50%; background: var(--ink3); opacity: calc(1 - var(--k, 0)); } .mg-crew :is(.live, header) .peg::after { background: var(--accent); }
+.margin header { display: flex; align-items: center; gap: 10px; min-height: 44px; } .margin header b { font-weight: 540; } .margin header small { color: var(--ink3); } .margin header .link { min-height: 44px; margin-left: auto; padding: 0 6px; }
+.margin header > :is(.peg, .mg-pi) { width: 32px; height: 32px; margin-left: -40px; margin-right: -2px; } .mg-pi { display: grid; place-items: center; }
+.mg-notes { gap: 18px; } .mg-notes article { display: grid; } .mg-notes header { min-height: 28px; } .mg-notes header b { text-transform: capitalize; color: var(--k-ink); }
+.mg-notes .peg { grid-area: 1 / 1; align-self: center; width: 10px; height: 10px; margin-left: -29px; border-radius: 9px; background: var(--k-ink); } .mg-notes header { grid-area: 1 / 1; }
+.mg-notes .md { position: relative; color: var(--ink2); }
+.mg-notes .md::before { content: ''; position: absolute; left: -26px; top: 0; bottom: 4px; width: 4px; background: radial-gradient(circle, var(--k-ink) 1.2px, transparent 1.6px) center top / 4px 7px repeat-y; opacity: .6; }
+.k-note, .k-nit { --k-ink: var(--ink2); } .k-concern { --k-ink: var(--warning); } .k-blocker { --k-ink: var(--error); }
+.mg-crew > button { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; min-height: 60px; text-align: left; line-height: 1.35; }
+.mg-crew > button > b { grid-area: 1 / 1; } .mg-crew > button > small { grid-area: 2 / 1; } .mg-crew > button .peg { grid-area: 1 / 1 / 3 / 2; align-self: center; width: 32px; height: 32px; margin-left: -40px; }
+.mg-crew > button::before { content: ''; grid-area: 1 / 1 / 3 / 2; align-self: center; width: 4px; height: 21px; margin-left: -26px; transform: translateY(-30px); background: radial-gradient(circle, var(--ink2) 1.2px, transparent 1.6px) center top / 4px 7px repeat-y; opacity: var(--k, 0); } .mg-crew > .live::before { --ink2: var(--accent); }
+.mg-crew b { font-weight: 540; } .mg-crew small { color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mg-crew p { color: var(--ink2); }
+.mg-todos .todos { gap: 12px; } .mg-todos .peg::after { background: none; box-shadow: inset 0 0 0 6px var(--ink2); } .mg-todos svg { width: 26px; height: 26px; fill: var(--accent); overflow: visible; } .mg-todos .dark { fill: var(--ink3); opacity: .6; }
+.marks { display: flex; align-items: center; gap: 8px; min-height: 44px; max-width: 100%; color: var(--k-ink); font-size: .93rem; } .marks b { font-weight: 540; text-transform: capitalize; }
+.marks i { flex: none; width: 10px; height: 10px; border-radius: 9px; background: var(--k-ink); } .marks span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); }
+/* A quiet mark takes the free end of the line under its reply. */
+[data-row]:has(> .assistant > .actions) + [data-row] > .marks:not(.k-blocker) { position: absolute; z-index: 1; right: 6px; bottom: 100%; margin-bottom: -4px; }
+[data-row]:has(> .assistant > .actions):has(+ [data-row] > .marks:not(.k-blocker)) > .assistant > .actions { opacity: 1; padding-right: 112px; }
 [data-motion=off] :is(.field path, .route li, .route li::after, .route-end > i, .groups > div, .drum svg) { animation: none; } [data-motion=off] .drum * { transition: none; }
 [data-behind] :is(.route li::after, .route-end > i) { animation-play-state: paused; }
 
 @media (max-width: 859px) {
+	.chat { overflow: clip; } .transcript, .blank { touch-action: pan-y; } .transcript { scrollbar-width: none; scrollbar-gutter: auto; } .chat > :is(.transcript-wrap, .blank) { grid-area: 2 / 1; } .chat > .dock { grid-area: 3 / 1; }
 	.talk { flex-wrap: wrap; }
 	.pick > b.grow, .beacon-news b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.3; }
 	.talk canvas { width: 64px; height: 64px; }

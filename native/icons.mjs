@@ -27,8 +27,8 @@ for (const n of names) {
 fs.writeFileSync(new URL('native/assets/icons.json', root), JSON.stringify(out))
 console.log(names.length, 'icons')
 // omp's own lettering: for each sign its width and its strokes.
-const g = fs.readFileSync(new URL('src/line.tsx', root), 'utf8').match(/const BOWL[\s\S]*?\nconst G[^=]*= (\{[\s\S]*?\n\})/)
-const letters = new Function(g[0].replace(/const G[^=]*=/, 'const G =') + '\nreturn G')()
+const g = fs.readFileSync(new URL('src/line.tsx', root), 'utf8').match(/const BOWL[\s\S]*?\n(?:export )?const G[^=]*= (\{[\s\S]*?\n\})/)
+const letters = new Function(g[0].replace(/(export )?const G[^=]*=/, 'const G =') + '\nreturn G')()
 fs.writeFileSync(new URL('native/assets/letters.json', root), JSON.stringify(letters))
 console.log(Object.keys(letters).length, 'letters')
 // The app's own grey, as a theme file.

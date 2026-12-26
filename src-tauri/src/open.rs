@@ -127,6 +127,18 @@ pub fn terminal(cwd: &str, run: Option<&str>) -> Result<(), String> {
     Err(last)
 }
 
+/// Into the Recycle Bin, from where it can be put back.
+#[cfg(windows)]
+pub fn bin(path: &Path) -> Result<(), String> {
+    if sys::bin(path) && !path.exists() { Ok(()) } else { Err(format!("Could not move {} to the Recycle Bin", path.display())) }
+}
+/// shortcut: other systems keep it in a folder beside the sessions; use their own bin once the app is built for them.
+#[cfg(not(windows))]
+pub fn bin(path: &Path) -> Result<(), String> {
+    let to = crate::sessions::agent_dir().join("desk-deleted");
+    std::fs::create_dir_all(&to).and_then(|()| std::fs::rename(path, to.join(path.file_name().unwrap_or_default()))).map_err(|e| e.to_string())
+}
+
 #[cfg(windows)]
 mod sys {
     #[link(name = "shlwapi")]
@@ -137,6 +149,26 @@ mod sys {
     #[link(name = "shell32")]
     unsafe extern "system" {
         fn SHGetKnownFolderPath(id: *const [u8; 16], flags: u32, token: *const u8, out: *mut *mut u16) -> i32;
+        fn SHFileOperationW(what: *mut Move) -> i32;
+    }
+    #[repr(C)]
+    struct Move {
+        window: *mut u8,
+        what: u32,
+        from: *const u16,
+        to: *const u16,
+        flags: u16,
+        stopped: i32,
+        names: *mut u8,
+        title: *const u16,
+    }
+    /// Deletes with undo, without a window or a question of its own.
+    pub fn bin(path: &std::path::Path) -> bool {
+        // The list of files ends with a second zero.
+        let from: Vec<u16> = path.display().to_string().encode_utf16().chain([0, 0]).collect();
+        let mut m = Move { window: std::ptr::null_mut(), what: 3, from: from.as_ptr(), to: std::ptr::null(), flags: 0x40 | 0x10 | 0x4 | 0x400, stopped: 0, names: std::ptr::null_mut(), title: std::ptr::null() };
+        // SAFETY: the structure is laid out as Windows has it, and the text outlives the call.
+        unsafe { SHFileOperationW(&mut m) == 0 && m.stopped == 0 }
     }
     #[link(name = "ole32")]
     unsafe extern "system" {

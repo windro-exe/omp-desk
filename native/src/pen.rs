@@ -53,6 +53,8 @@ pub struct Kept {
     pub run: Option<(String, String)>,
     /// A session that is given a new name: its view and what is typed.
     pub naming: Option<(String, String)>,
+    /// A saved session that waits for a yes before it goes to the bin: its file and its name.
+    pub doomed: Option<(String, String)>,
     /// The name is for this point of the session instead.
     pub label: Option<String>,
     pub pics: crate::chat::Pics,

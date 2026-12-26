@@ -6,7 +6,7 @@ import { world } from './world'
 
 const drawn = new Map<string, Promise<number[]>>()
 /** How full each of the n × n dots is. */
-const sample = (svg: string, n: number) =>
+export const sample = (svg: string, n: number) =>
 	new Promise<number[]>((ok, no) => {
 		const img = new Image()
 		img.onload = () => {
@@ -70,7 +70,7 @@ function Dots(p: { key: string; art: () => string; n: number; size: number; clas
 	return <i ref={hold} class={`sx-dots ${p.class ?? ''}`} style={{ width: `${p.size}px`, height: `${p.size}px` }} aria-hidden="true"><svg viewBox={`0 0 ${n} ${n}`}><path ref={el} /></svg></i>
 }
 
-const art = (inside: string, more = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" ${more}>${inside}</svg>`
+export const art = (inside: string, more = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" ${more}>${inside}</svg>`
 export function DotIcon(p: { name: string; size: number }) {
 	const icon = (<Icon name={p.name} />) as SVGElement
 	return <Dots key={p.name} n={19} size={p.size} art={() => art(icon.innerHTML, 'fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"')} />

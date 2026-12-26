@@ -12,6 +12,7 @@ import { act, ask, isDesktop, set, state, toast } from '../store'
 import { allThemes, GREY } from '../theme'
 import { Faces } from '../Themes'
 import { ago, Icon, IconButton, Long, Menu, Picker, rank, Switch } from '../ui'
+import { isApp, updateSays } from '../update'
 
 type Meta = { tab?: string; group?: string; label?: string; options?: [string, string, string | null][]; secret?: boolean }
 const META = raw as unknown as Record<string, Meta>
@@ -44,6 +45,7 @@ export const SHELVES: [string, Cat[]][] = [
 		{ id: 'appearance', name: 'Appearance', icon: 'palette', text: 'Theme, colour, text and motion in this app.', now: () => `${themeName()}, ${prefs.size} px`, common: ['app.theme', 'app.accent', 'app.size', 'app.density', 'app.width', 'app.motion', 'app.sans', 'app.mono'] },
 		{ id: 'chat', name: 'Chat', icon: 'message-square', text: 'What you see of the work, and how you write.', now: () => `${prefs.enterSends ? 'Enter' : 'Ctrl Enter'} sends`, common: ['app.thinking', 'app.tools', 'app.enter', 'app.predict', 'app.segments'] },
 		{ id: 'keys', name: 'Shortcuts', icon: 'keyboard', text: 'Press a shortcut to change it.', now: () => (n => (n ? `${n} changed` : 'Standard keys'))(Object.keys(prefs.keys).length), common: ACTIONS.map(a => `key.${a.id}`) },
+		{ id: 'updates', name: 'Updates', icon: 'refresh-cw', text: 'New versions of this app.', now: updateSays, common: [] },
 	]],
 	['omp', [
 		{ id: 'model', name: 'Models', icon: 'brain', text: 'How hard omp thinks, and what it does when a model fails.', now: () => `${LEVELS[val('defaultThinkingLevel')] ?? ''} thinking${on('advisor.enabled') ? ', with advisor' : ''}`, common: ['role.default', 'defaultThinkingLevel', 'role.smol', 'role.slow', 'role.plan', 'role.task', 'advisor.enabled', 'role.advisor', 'personality', 'retry.maxRetries', 'retry.modelFallback', 'retry.waitForUsageReset'] },
@@ -58,11 +60,11 @@ export const SHELVES: [string, Cat[]][] = [
 		{ id: 'memory', name: 'Memory', icon: 'history', text: 'What omp still knows in the next session.', now: () => ({ off: 'Off', local: 'On this computer' })[val('memory.backend') as string] ?? big(String(val('memory.backend') ?? '')), common: ['memory.backend', 'autolearn.enabled'] },
 		{ id: 'providers', name: 'Providers', icon: 'globe', text: 'The services omp talks to.', now: () => (n => (n ? `${n} connected` : 'None yet'))(new Set(models()?.map(m => m.provider)).size), common: ['app.usage', 'usage.refreshInterval', 'providers.cacheRetention', 'providers.webKeyless'] },
 		{ id: 'terminal', name: 'Terminal look', icon: 'terminal', text: 'How omp looks in a terminal. This app is not affected.', now: () => human(String(val('theme.dark') ?? '')), common: ['theme.dark', 'theme.light', 'statusLine.preset', 'terminal.showImages', 'tui.vimMode'] },
-		{ id: 'system', name: 'Startup and updates', icon: 'download', text: 'Starting, updating and staying awake.', now: () => (on('update.auto') ? 'Updates itself' : on('startup.checkUpdate') ? 'Tells you about updates' : 'No update checks'), common: ['autoResume', 'startup.checkUpdate', 'update.auto', 'update.channel', 'power.sleepPrevention', 'git.enabled'] },
+		{ id: 'system', name: 'Starting omp', icon: 'download', text: 'How omp itself starts, updates and stays awake.', now: () => (on('update.auto') ? 'Updates itself' : on('startup.checkUpdate') ? 'Tells you about updates' : 'No update checks'), common: ['autoResume', 'startup.checkUpdate', 'update.auto', 'update.channel', 'power.sleepPrevention', 'git.enabled'] },
 		{ id: 'advanced', name: 'Advanced', icon: 'cpu', text: 'Rarely needed. Shown with omp’s own names.', common: [] },
 	]],
 ]
-export const CATS = SHELVES.flatMap(s => s[1]).filter(c => c.id !== 'keys' || isDesktop)
+export const CATS = SHELVES.flatMap(s => s[1]).filter(c => (c.id !== 'keys' || isDesktop) && (c.id !== 'updates' || isApp))
 export const shelves = SHELVES.map(([name, list]) => [name, list.filter(c => CATS.includes(c))] as const)
 
 const TAB: Record<string, string> = { model: 'model', context: 'context', memory: 'memory', tools: 'tools', files: 'files', shell: 'shell', tasks: 'agents', providers: 'providers', appearance: 'terminal' }

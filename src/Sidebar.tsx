@@ -5,7 +5,8 @@ import { cross } from './crossing'
 import { shortcutText } from './keys'
 import { Island, Mark, type Mood } from './line'
 import { flow, springy } from './motion'
-import { askText, overlay, page, setOverlay, setSheet, setSplit } from './panel'
+import { offered, told } from './update'
+import { askText, overlay, page, setDoomed, setOverlay, setPlace, setSheet, setSplit } from './panel'
 import { prefs, setPref } from './prefs'
 import { openTabs, act, answer, ask, closeView, command, copyPath, here, hostName, hosts, isDesktop, loadSessions, nameOf, newSession, openSession, set, state, titleOf, view, viewOfTab, wide, type Session, type Tab, type View } from './store'
 import { ago, Icon, IconButton, Menu, rank, strip } from './ui'
@@ -98,6 +99,7 @@ const menuFor = (s: Session) => () => {
 		v && { label: 'Rename', icon: 'pencil', run: () => renameSession(v) },
 		{ label: 'Copy file path', icon: 'copy', run: () => copyPath(s.path) },
 		v && { label: v.tab ? 'Close and stop omp' : 'Close', icon: 'x', run: () => act(closeView(v.id)) },
+		{ label: 'Delete', icon: 'trash-2', danger: true, run: () => setDoomed({ path: s.path, name: s.title || s.first || 'Untitled' }) },
 	]
 }
 
@@ -271,6 +273,9 @@ export function Sidebar() {
 					</Show>
 				</Show>
 			</div>
+			<Show when={offered() && page() !== 'settings'}>
+				<button type="button" class="host-now fresh" onClick={() => (setSheet(false), setPlace('updates'), setOverlay('settings'))}><Icon name="download" size={16} /><span>{told()!.news!.v} is here</span><Icon name="chevron-right" size={14} /></button>
+			</Show>
 			<Dock rail={rail()} />
 		</nav>
 	)

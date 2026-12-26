@@ -400,14 +400,16 @@ impl Settings {
         let nav = Rect::from_min_size(area.min, vec2(210.0, area.height()));
         self.nav(ui, kit, d, nav, &mine);
         let body = Rect::from_min_max(pos2(nav.max.x + (r.width() * 0.04).clamp(28.0, 56.0), area.min.y), pos2(area.max.x + 14.0, area.max.y));
-        if n == 0 {
+        if n == 0 && self.place != "updates" {
             ui.painter().text(body.min + vec2(0.0, 30.0), Align2::LEFT_CENTER, "Reading omp’s settings…", sans(14.0), look.ink3);
             return;
         }
-        let aside = r.width() >= 1040.0;
-        let w = body.width() - 14.0 - if aside { 360.0 } else { 0.0 };
-        let busy = !self.query.is_empty() || self.only_mine;
         let at = self.place.split('/').next().unwrap_or_default().to_string();
+        let busy = !self.query.is_empty() || self.only_mine;
+        // What is new needs no sample beside it.
+        let updates = at == "updates" && !busy;
+        let aside = r.width() >= 1040.0 && !updates;
+        let w = body.width() - 14.0 - if aside { 360.0 } else { 0.0 };
         let inside = self.place.contains('/');
         let cat = cats().find(|c| c["id"] == at.as_str()).unwrap_or(&Value::Null);
         let key = if busy { "found".into() } else { self.place.clone() };
@@ -439,14 +441,14 @@ impl Settings {
                 if hit.clicked() {
                     self.place = at.clone();
                 }
-            } else {
+            } else if !updates {
                 let (_, h) = ui.allocate_space(vec2(w, 82.0));
                 dot_icon(ui, kit, cat["icon"].as_str().unwrap_or("settings"), h.min + vec2(30.0, 30.0), 60.0, look.fg);
                 ui.painter().text(h.min + vec2(80.0, 17.0), Align2::LEFT_CENTER, cat["name"].as_str().unwrap_or_default(), bold(24.5), look.fg);
                 cut(ui.painter(), h.min + vec2(80.0, 45.0), cat["text"].as_str().unwrap_or_default(), sans(14.0), look.ink3, w - 80.0);
             }
             let top = ui.cursor().min.y;
-            if !aside && !busy {
+            if !aside && !busy && !updates {
                 let sw = w.min(420.0);
                 self.sample(ui, kit, d, &at, sw);
                 ui.add_space(22.0);
@@ -464,6 +466,8 @@ impl Settings {
                 for e in list.iter().take(40) {
                     self.row(ui, kit, d, e, w, true, &mine, &mut hot);
                 }
+            } else if updates {
+                crate::update::page(ui, kit, d, w);
             } else if at == "providers" {
                 providers::page(ui, kit, d, self, w, &mine, &mut hot);
                 if !inside {

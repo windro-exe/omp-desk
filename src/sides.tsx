@@ -60,6 +60,13 @@ export function settle(column: Element) {
 }
 
 export type Note = { note: string; severity?: string; advisor?: string }
+export const kindOf = (n: Note) => n.severity ?? 'note'
+/** Notes that came one after the other stand together, with the first. */
+export function notesAt(items: Item[], at: number) {
+	const out: Note[] = []
+	if (items[at]?.k === 'advice' && items[at - 1]?.k !== 'advice') for (let i = at, it = items[i]; it?.k === 'advice'; it = items[++i]) out.push(...it.notes)
+	return out
+}
 /** How much a note weighs. One without a kind is a plain note, as omp has it. */
 export const KIND: Record<string, string> = { blocker: 'octagon-alert', concern: 'triangle-alert', nit: 'lightbulb' }
 

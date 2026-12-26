@@ -5,10 +5,11 @@ import { Beside } from './Beside'
 import { Composer } from './Composer'
 import type { Item } from './convo'
 import { Island, Lettering, type Mood } from './line'
+import { Margin } from './Margin'
 import { Presence } from './motion'
-import { panel, PANELS, panels, setOverlay, setPanel, setSplit, split } from './panel'
+import { panel, PANELS, panels, setDoomed, setOverlay, setPanel, setSplit, split } from './panel'
 import { Bar } from './parts'
-import { act, busy, closeView, command, nameOf, prompt, set, setEditorText, titleOf, vibeOn, wide, type View } from './store'
+import { act, busy, closeView, command, nameOf, prompt, set, setEditorText, state, titleOf, vibeOn, wide, type View } from './store'
 import { createRoom, Drum, Room, Stage } from './sides'
 import { renameSession } from './Sidebar'
 import { goBack, Transcript } from './Transcript'
@@ -59,7 +60,7 @@ function Modes(p: { v: View }) {
 	}
 	return (
 		<>
-			<Show when={vibeOn(p.v)}>
+			<Show when={vibeOn(p.v) && wide()}>
 				<Stage v={p.v} />
 			</Show>
 			<Show when={st().planModeEnabled}>
@@ -126,6 +127,7 @@ export function Chat(p: { v: View }) {
 								{ label: 'Compact context', icon: 'archive', run: () => setOverlay('compact') },
 								{ label: 'Export as HTML', icon: 'download', run: () => act(command(p.v.id, 'export_html')) },
 								{ label: p.v.tab ? 'Close and stop omp' : 'Close', icon: 'x', run: () => act(closeView(p.v.id)) },
+								state.sessions.some(s => s.path === p.v.path) && { label: 'Delete', icon: 'trash-2', danger: true, run: () => setDoomed({ path: p.v.path!, name: titleOf(p.v).split('\n')[0] }) },
 							]}
 						>
 							<Icon name="ellipsis" />
@@ -144,6 +146,7 @@ export function Chat(p: { v: View }) {
 			}>
 				<Transcript v={p.v} cut={cut()} />
 			</Show>
+			<Show when={!wide()}><Margin v={p.v} /></Show>
 			<div class="dock">
 				<Presence when={cut() !== undefined} in={[{ opacity: 0, transform: 'translateY(16px) scale(.95)' }, { opacity: 1, transform: 'none' }]}>
 					<div class="rewind">
@@ -154,7 +157,7 @@ export function Chat(p: { v: View }) {
 				</Presence>
 				<Asks v={p.v} />
 				<Beside v={p.v} />
-				<Drum v={p.v} />
+				<Show when={wide()}><Drum v={p.v} /></Show>
 				<Modes v={p.v} />
 				<Composer v={p.v} />
 			</div>

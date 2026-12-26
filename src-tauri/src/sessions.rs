@@ -101,6 +101,28 @@ fn inside_store(path: &Path) -> bool {
     path.starts_with(root)
 }
 
+/// The file of a saved session: right in a project's folder of the store, and nothing else in there.
+pub fn saved(path: &str) -> Result<PathBuf, String> {
+    stored(&agent_dir().join("sessions"), Path::new(path))
+}
+fn stored(root: &Path, at: &Path) -> Result<PathBuf, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let file = at.canonicalize().map_err(|_| "This session is not on the disk any more")?;
+    let ours = at.is_absolute() && file.is_file() && file.extension().is_some_and(|e| e == "jsonl") && file.parent().and_then(Path::parent) == Some(&root);
+    if ours { Ok(file) } else { Err("Not an omp session file".into()) }
+}
+
+/// Puts a saved session and what its helpers wrote into the system's bin.
+pub fn bin(path: &str) -> Result<(), String> {
+    saved(path)?;
+    let file = Path::new(path);
+    let beside = file.with_extension("");
+    if beside.is_dir() {
+        crate::open::bin(&beside)?;
+    }
+    crate::open::bin(file)
+}
+
 /// The branch ending at `leaf` (default: the last entry), cut to the `limit` entries before `before`.
 pub fn read(path: &str, leaf: Option<&str>, before: Option<&str>, limit: usize) -> Result<Value, String> {
     if !inside_store(Path::new(path)) {
@@ -236,6 +258,26 @@ mod tests {
     }
     fn ids(v: &Value) -> Vec<&str> {
         v["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn only_a_session_file_goes_to_the_bin() {
+        let root = std::env::temp_dir().join(format!("omp-store-{}", std::process::id()));
+        let of = |p: &str| root.join("sessions").join(p);
+        std::fs::create_dir_all(of("project/a")).unwrap();
+        for f in ["project/a.jsonl", "project/a/helper.jsonl", "project/notes.md", "loose.jsonl", "../key.jsonl"] {
+            std::fs::write(of(f), "").unwrap();
+        }
+        let ok = |p: &Path| stored(&root.join("sessions"), p).is_ok();
+        assert!(ok(&of("project/a.jsonl")));
+        for p in ["project/a/helper.jsonl", "project/notes.md", "loose.jsonl", "project/../../key.jsonl", "project", "project/none.jsonl"] {
+            assert!(!ok(&of(p)), "{p}");
+        }
+        assert!(!ok(Path::new("project/a.jsonl")));
+        crate::open::bin(&of("project/a")).unwrap();
+        crate::open::bin(&of("project/a.jsonl")).unwrap();
+        assert!(!of("project/a").exists() && !of("project/a.jsonl").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

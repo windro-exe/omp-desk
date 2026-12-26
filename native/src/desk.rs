@@ -224,6 +224,12 @@ impl Desk {
         let extra = self.toasts.len().saturating_sub(4);
         self.toasts.drain(..extra);
     }
+    fn drop_view(&mut self, id: &str) {
+        self.views.retain(|v| v.id != id);
+        if self.current == id {
+            self.current = self.views.iter().rfind(|v| v.id != SERVICE).map(|v| v.id.clone()).unwrap_or_default();
+        }
+    }
     pub fn title(&self, v: &View) -> String {
         let named = readable(v.st["sessionName"].as_str().unwrap_or_default());
         if !named.is_empty() {
@@ -578,6 +584,14 @@ impl Hand {
                     self.with(|d| d.on_tabs(&e["tabs"]));
                     self.look("", Look::Sessions);
                 }
+                "deleted" => {
+                    self.with(|d| {
+                        if let Some(id) = d.views.iter().find(|v| v.path.as_deref() == e["path"].as_str()).map(|v| v.id.clone()) {
+                            d.drop_view(&id);
+                        }
+                    });
+                    self.look("", Look::Sessions);
+                }
                 "answered" => self.with(|d| {
                     if let Some(v) = d.views.iter_mut().find(|v| v.tab.as_deref() == Some(tab)) {
                         v.asks.retain(|a| a["id"] != e["id"]);
@@ -895,12 +909,7 @@ impl Hand {
         if let Some(tab) = self.get(id, |v| v.tab.clone())? {
             self.ask("close", json!({ "tab": tab })).await?;
         }
-        self.with(|d| {
-            d.views.retain(|v| v.id != id);
-            if d.current == id {
-                d.current = d.views.iter().rfind(|v| v.id != SERVICE).map(|v| v.id.clone()).unwrap_or_default();
-            }
-        });
+        self.with(|d| d.drop_view(id));
         Ok(())
     }
     /// Closes a session's omp and starts it again on the same conversation, so it reads plugins and settings anew.

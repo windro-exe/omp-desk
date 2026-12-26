@@ -36,6 +36,8 @@ export const [agent, setAgent] = createSignal('')
 export const [split, setSplit] = createSignal<string[]>([])
 /** On a phone the session list slides over the conversation. */
 export const [sheet, setSheet] = createSignal(false)
+/** On a phone the conversation is pulled aside, off what stands beside it. */
+export const [margin, setMargin] = createSignal(false)
 
 /** Where you are in the settings: a category, and inside Providers one of them after a slash. */
 export const [place, setPlace] = createSignal('')
@@ -44,6 +46,9 @@ export const [place, setPlace] = createSignal('')
 export const [question, setQuestion] = createSignal<{ title: string; value: string; verb: string; done: (v: string | null) => void }>()
 export const askText = (title: string, value = '', verb = 'Save') =>
 	new Promise<string | null>(ok => setQuestion({ title, value, verb, done: v => (setQuestion(), ok(v)) }))
+
+/** A saved session that waits for a yes before it goes to the bin. */
+export const [doomed, setDoomed] = createSignal<{ path: string; name: string }>()
 
 /** A file or folder to show in the side panel, once it is open. */
 export const [seen, see] = createSignal<{ path: string; dir: boolean; line?: number }>()

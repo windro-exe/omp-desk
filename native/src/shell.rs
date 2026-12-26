@@ -9,7 +9,7 @@ use std::{
 
 /// The page a phone's browser asks for: the same one the web app shows.
 static PAGE: Dir = include_dir!("$CARGO_MANIFEST_DIR/../dist");
-const CSP: &str = "default-src 'self'; connect-src ws: wss:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'";
+const CSP: &str = include_str!("../../public/csp.txt");
 
 /// Whether the window is in front. The window says so as it draws.
 #[derive(Clone, Default)]

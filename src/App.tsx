@@ -9,7 +9,8 @@ import { Names } from './Names'
 import { Presence } from './motion'
 import { ompTheme, Overlays, Pair } from './Overlays'
 import { warm } from './crossing'
-import { boxTab, setBoxTab, overlay, page, panel, place, question, setOverlay, setPage, setPanel, setPlace, setSheet, sheet, split } from './panel'
+import { watchUpdates } from './update'
+import { boxTab, doomed, setBoxTab, overlay, page, panel, place, question, setOverlay, setPage, setPanel, setPlace, setSheet, sheet, split, margin, setMargin } from './panel'
 import { Pi, stand } from './parts'
 import { Plugins } from './Plugins'
 import { moving, prefs, setPref } from './prefs'
@@ -110,6 +111,7 @@ export function App() {
 	createEffect(() => view() && requestIdleCallback(warm))
 	createEffect(() => ((world.alive = openTabs().filter(t => t.busy || t.asks.length).length), wake()))
 	watchDone()
+	onMount(watchUpdates)
 	// Whatever is opened next is meant to be seen.
 	createEffect(on(() => state.current, id => (id && setPage(''), setSheet(false)), { defer: true }))
 	createEffect(() => (document.title = view() ? `${tabOf(view())?.asks.length ? '● ' : ''}${titleOf(view()!).slice(0, 60)}` : 'omp'))
@@ -120,7 +122,7 @@ export function App() {
 	createEffect(on(() => [state.current, page()], () => setBoxTab(), { defer: true }))
 
 	// On a phone, Back closes whatever is on top instead of leaving the app.
-	const layered = () => !wide() && (!!overlay() || !!panel() || sheet() || !!boxTab())
+	const layered = () => !wide() && (!!overlay() || !!panel() || sheet() || !!boxTab() || margin() || !!doomed())
 	let ours = false
 	const back = () => {
 		if (ours) return void (ours = false) // the step the app took back itself, below
@@ -128,6 +130,7 @@ export function App() {
 		if (top) top.dispatchEvent(new Event('cancel', { cancelable: true }))
 		else if (boxTab()) setBoxTab()
 		else if (page() === 'settings' && place()) setPlace(place().split('/').slice(0, -1).join('/'))
+		else if (margin() && !overlay() && !panel() && !sheet()) setMargin(false)
 		else (setOverlay(''), setSheet(false), !wide() && setPanel(''))
 		if (layered()) history.pushState('layer', '') // for what is still open underneath
 	}

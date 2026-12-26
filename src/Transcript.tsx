@@ -2,11 +2,12 @@ import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanu
 import type { Block, Item } from './convo'
 import { Island, Swarm } from './line'
 import { Markdown } from './Markdown'
+import { Marks } from './Margin'
 import { Magic, Station, Thought } from './parts'
 import { moving, prefs } from './prefs'
 import { ShellCard } from './shell'
-import { Away, isStep, KIND, Notes, runFrom, settle, Steps, type Note } from './sides'
-import { act, ask, busy, command, loadOlder, reload, setEditorText, toast, type View } from './store'
+import { Away, isStep, KIND, Notes, notesAt, runFrom, settle, Steps, type Note } from './sides'
+import { act, ask, busy, command, loadOlder, reload, setEditorText, toast, wide, type View } from './store'
 import { Picture, ToolCard } from './tools'
 import { compact, Copy, duration, Icon, Menu, money, strip } from './ui'
 
@@ -168,12 +169,7 @@ const Advice = (p: { notes: Note[] }) => (
 )
 
 function Row(p: { v: View; item: Item; at: number; last: boolean }) {
-	/** Notes that came one after the other stand together, with the first. */
-	const notes = createMemo(() => {
-		const out: Note[] = []
-		if (p.item.k === 'advice' && p.v.items[p.at - 1]?.k !== 'advice') for (let i = p.at, it = p.v.items[i]; it?.k === 'advice'; it = p.v.items[++i]) out.push(...it.notes)
-		return out
-	})
+	const notes = createMemo(() => notesAt(p.v.items, p.at))
 	const [open, setOpen] = createSignal(true)
 	const as = <K extends Item['k']>(k: K) => (p.item.k === k ? (p.item as Extract<Item, { k: K }>) : undefined)
 	return (
@@ -187,7 +183,7 @@ function Row(p: { v: View; item: Item; at: number; last: boolean }) {
 					</ul>
 				)}
 			</Match>
-			<Match when={as('advice')}><Show when={notes().length}><Notes notes={notes()} line={() => <Advice notes={notes()} />} /></Show></Match>
+			<Match when={as('advice')}>{i => <Show when={wide()} fallback={<Marks v={p.v} item={i()} at={p.at} />}><Show when={notes().length}><Notes notes={notes()} line={() => <Advice notes={notes()} />} /></Show></Show>}</Match>
 			<Match when={as('fold')}>{i => <Fold title={i().title} text={i().text} />}</Match>
 			<Match when={as('shell')}>
 				{i => (

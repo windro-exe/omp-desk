@@ -22,10 +22,6 @@ const files = (dir, end) => readdirSync(dir, { recursive: true }).map(f => join(
 
 cpSync(join(here, 'res'), join(out, 'res'), { recursive: true })
 cpSync(join(root, 'src-tauri/icons/android'), join(out, 'res'), { recursive: true })
-// The computer sends the same rules with the page when a browser asks for it.
-const csp = conf.app.security.csp
-const rules = (typeof csp === 'string' ? csp : Object.entries(csp).map(([k, v]) => `${k} ${[v].flat().join(' ')}`).join('; ')).replaceAll('&', '&amp;').replaceAll("'", "\\'")
-writeFileSync(join(out, 'res/values/csp.xml'), `<resources><string name="csp">${rules}</string></resources>`)
 mkdirSync(join(out, 'classes'))
 run(aapt, 'compile', '--dir', 'res', '-o', 'res.zip')
 run(aapt, 'link', '-o', 'app.apk', '-I', jar, '--manifest', join(here, 'AndroidManifest.xml'), '--java', 'gen', '--version-name', conf.version, '--version-code', String(code), 'res.zip')

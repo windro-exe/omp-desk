@@ -244,6 +244,10 @@ function onEvent(e: any) {
 	} else if (e.ev === 'tabs') {
 		onTabs(e.tabs)
 		refreshSessions()
+	} else if (e.ev === 'deleted') {
+		const v = Object.values(state.views).find(v => v.path === e.path)
+		if (v) drop(v.id)
+		loadSessions()
 	} else if (e.ev === 'answered') {
 		const v = viewOfTab(e.tab)
 		if (v) setView(v.id, 'asks', (a: any[]) => a.filter(x => x.id !== e.id))
@@ -635,13 +639,15 @@ export async function reload(id: string) {
 export async function closeView(id: string) {
 	const v = state.views[id]
 	if (v.tab) await ask('close', { tab: v.tab })
+	drop(id)
+}
+const drop = (id: string) =>
 	set(
 		produce(s => {
 			delete s.views[id]
 			if (s.current === id) s.current = Object.keys(s.views).filter(k => k !== SERVICE).at(-1) ?? ''
 		}),
 	)
-}
 
 /** Closes a session's omp and starts it again on the same conversation, so it reads plugins and settings anew. */
 export async function restart(id: string) {

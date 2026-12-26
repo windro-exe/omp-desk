@@ -1,13 +1,14 @@
 import { createMemo, createResource, createSignal, For, lazy, Match, onCleanup, onMount, Show, Switch as Pick } from 'solid-js'
 import { Compact, Modes, Palette } from './Commands'
 import { Island, Lettering } from './line'
-import { dialog, page, question, setOverlay } from './panel'
+import { dialog, doomed, page, question, setDoomed, setOverlay } from './panel'
 import { setCwd } from './setup'
 import { Choice, Pi } from './parts'
-import { act, addressOf, ask, copyPath, ensure, forget, here, hostName, hosts, join, leave, nameOf, newSession, pairingIn, parsePairing, recentFolders, rpc, setView, short, state, toast, view, reaches, type Session } from './store'
+import { act, addressOf, ask, copyPath, ensure, forget, here, hostName, hosts, isDesktop, join, leave, nameOf, newSession, openTabs, pairingIn, parsePairing, recentFolders, rpc, setView, short, state, toast, view, reaches, type Session } from './store'
 import { open } from './Sidebar'
 import { GREY } from './theme'
 import { ago, Dialog, duration, Icon, IconButton, Picker, rank, Switch } from './ui'
+import { offered, take, told } from './update'
 import { lookUp, spent } from './usage'
 
 const close = () => setOverlay('')
@@ -319,6 +320,24 @@ function Question() {
 	)
 }
 
+function Delete() {
+	const s = doomed()!
+	const open = () => openTabs().find(t => t.path === s.path)
+	const no = () => setDoomed()
+	const yes = () => (no(), act(ask('delete', { path: s.path }).then(() => toast('In the Recycle Bin', 'info'))))
+	return (
+		<Dialog label="Delete this session?" onClose={no} class="question">
+			<h2>Delete this session?</h2>
+			<p class="doomed">{s.name}</p>
+			<p>{open()?.busy ? 'omp is still working in it and will be stopped. ' : ''}It goes to the Recycle Bin{isDesktop ? '' : ' on your computer'}. Your project’s files stay as they are.</p>
+			<footer>
+				<button type="button" class="button" autofocus onClick={no}>Keep it</button>
+				<button type="button" class="button primary danger" onClick={yes}>Delete</button>
+			</footer>
+		</Dialog>
+	)
+}
+
 export function Overlays() {
 	return (
 		<>
@@ -336,6 +355,7 @@ export function Overlays() {
 			<Show when={question()} keyed>
 				<Question />
 			</Show>
+			<Show when={doomed()} keyed><Delete /></Show>
 		</>
 	)
 }
@@ -435,6 +455,7 @@ export function Pair() {
 				<Hosts />
 			</Show>
 			<Join />
+			<Show when={offered()}><button type="button" class="link" onClick={() => act(take())}>Update this app to {told()!.news!.v}</button></Show>
 		</main>
 	)
 }

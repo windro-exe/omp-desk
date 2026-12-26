@@ -6,7 +6,7 @@ import { beat } from './world'
 
 const BOWL = 'M10 -5A5 5 0 1 0 0 -5A5 5 0 1 0 10 -5'
 const HOOK = 'M10 -10V1A5 5 0 0 1 5 6H1.5'
-const G: Record<string, [number, ...string[]]> = {
+export const G: Record<string, [number, ...string[]]> = {
 	a: [10, BOWL, 'M10 -10V0'], b: [10, 'M0 -16V0', BOWL], c: [8.6, 'M8.6 -8.5A5 5 0 1 0 8.6 -1.5'], d: [10, BOWL, 'M10 -16V0'],
 	e: [10, 'M0.2 -5H10A5 5 0 1 0 8.6 -1.5'], f: [6.5, 'M7 -16H6.5A4 4 0 0 0 2.5 -12V0', 'M-0.5 -10H6.5'], g: [10, BOWL, HOOK],
 	h: [10, 'M0 -16V0', 'M0 -5A5 5 0 0 1 10 -5V0'], i: [0, 'M0 -10V0', 'M0 -15.4V-15.39'], j: [3, 'M3 -10V2A4 4 0 0 1 -1 6', 'M3 -15.4V-15.39'],

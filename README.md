@@ -13,11 +13,12 @@ You need omp itself on the computer. Then take a file from [Releases](../../rele
 
 | File | For |
 | --- | --- |
-| `omp-desk-setup.exe` | Windows, with an installer |
-| `omp-desk-portable.exe` | Windows, one file to start |
+| `omp-desk.exe` | Windows, one file to start |
 | `omp-desk.apk` | Android 8 and later |
 
-The files for Windows are not signed, so Windows may ask before it starts them.
+The file for Windows is not signed for Windows, so it may ask before it starts it.
+
+From then on both apps update themselves: Settings, Updates. They look at GitHub every few hours and only take what carries the owner's signature. On the phone most updates need no installation; when the app itself changes, Android asks you first.
 
 ## Phone
 
@@ -32,20 +33,25 @@ Needs Node 24 and Rust.
 ```sh
 npm ci
 npm test
-npm run app    # start it while working on it
-npm run dist   # the Windows files, in src-tauri/target/release
+npx vite build                                  # the page for phones, which the app for Windows carries
+cargo run --manifest-path native/Cargo.toml     # the app for Windows
 npm run apk -- <Android SDK>   # needs a JDK; makes omp-desk.apk, signed with android/omp-desk.jks
 ```
 
 | Folder | What |
 | --- | --- |
-| `src` | the interface, in Solid |
-| `src-tauri` | the host: omp processes, session files, git, the phone connection |
-| `android` | the Android app around the same interface |
-| `native` | the same desktop app in pure Rust, without a web view. Not finished |
+| `native` | the app for Windows, in pure Rust |
+| `src` | the interface on the phone, in Solid |
+| `android` | the Android app around it |
+| `src-tauri/src` | the host both share: omp processes, session files, git, the phone connection. The rest of `src-tauri` is the earlier desktop app |
 
 A plugin can add switches, buttons and panels: see [docs/plugins.md](docs/plugins.md).
 
 ## Release
 
-Raise `version` in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a tag such as `v0.2.0`. GitHub builds the Windows files. Add the APK with `gh release upload v0.2.0 omp-desk.apk`.
+1. Raise `version` in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `native/Cargo.toml`, and write what is new into `CHANGES.md`.
+2. When `android/src` changed in a way the page depends on, raise `SHELL` in `Update.java`: phones with an older app then get the whole app instead of only the page.
+3. `npx vite build`, then `cargo build --release` in `native`.
+4. Commit and push, then `npm run release -- <Android SDK> --publish`.
+
+The script signs with `android/omp-desk.jks`, which is not in this repository. Without that file no installed app takes an update any more, so keep a copy of it.

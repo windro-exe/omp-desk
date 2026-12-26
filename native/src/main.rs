@@ -33,6 +33,7 @@ mod start;
 mod theme;
 #[cfg(windows)]
 mod tray;
+mod update;
 mod vim;
 mod well;
 // The engine both apps share.
@@ -118,6 +119,9 @@ impl App {
         let hand = Hand::new(host, rt.handle().clone(), prefs.clone(), move || ctx.request_repaint_after(Duration::from_millis(30)));
         #[cfg(windows)]
         tray::start({ let ctx = cc.egui_ctx.clone(); move || ctx.request_repaint() });
+        if update::start(&cc.egui_ctx) {
+            hand.with(|d| d.toast(format!("Updated to {}", update::VERSION), Level::Info));
+        }
         let look = theme::look(&prefs.theme, &prefs.accent, &[]);
         dress(&cc.egui_ctx, &look);
         fonts::set(&cc.egui_ctx, &prefs.sans, &prefs.mono);
@@ -145,6 +149,10 @@ impl App {
             "skills" => {
                 self.kept.shelf = "skills";
                 self.page = "plugins";
+            }
+            "updates" => {
+                self.settings.place = "updates".into();
+                self.page = "settings";
             }
             "providers" => {
                 self.settings.place = "providers".into();
@@ -380,6 +388,7 @@ impl eframe::App for App {
         carried(ui, &mut kit, &d, &mut self.side.carry, stage, self.page.is_empty());
         self.sheets.show(ui, &mut kit, &d, home && self.page.is_empty());
         dialogs(ui, &mut kit, window);
+        delete(ui, &mut kit, &d);
         toasts(ui, &mut kit, &d, window);
         menus(ui, &mut kit, window);
         frame(ui, &kit, window);
@@ -616,6 +625,10 @@ impl Talk {
                     h.run(async move { me.close_view(&id).await });
                 }),
             ]);
+            if let Some(s) = d.sessions.iter().find(|s| v.path.as_ref() == Some(&s.path)) {
+                let gone = (s.path.clone(), title.lines().next().unwrap_or_default().to_string());
+                list.push(choice("trash-2", "Delete", move |_, _, k| k.doomed = Some(gone)));
+            }
             kit.menu(menu.rect.left_bottom() + vec2(0.0, 4.0), list);
         }
         if kit.kept.panel.is_none() && !split {
@@ -800,6 +813,37 @@ fn dialogs(ui: &mut Ui, kit: &mut Kit, window: Rect) {
     }
 }
 
+fn delete(ui: &mut Ui, kit: &mut Kit, d: &Desk) {
+    let Some((path, name)) = kit.kept.doomed.clone() else { return };
+    let look = kit.look;
+    let busy = d.views.iter().any(|v| v.path.as_ref() == Some(&path) && v.busy()) || d.tabs.iter().any(|t| t.path.as_ref() == Some(&path) && t.busy);
+    let (mut yes, mut no) = (false, false);
+    let shut = sheet(ui, kit, "delete", 460.0, |ui, kit, w| {
+        head(ui, kit, "Delete this session?", "", w);
+        words(ui, kit, say(&name.chars().take(160).collect::<String>(), mid(14.6), 22.0, look.fg, w), 0.0);
+        ui.add_space(8.0);
+        let stop = if busy { "omp is still working in it and will be stopped. " } else { "" };
+        words(ui, kit, say(&format!("{stop}It goes to the Recycle Bin. Your project’s files stay as they are."), sans(14.0), 21.0, look.ink2, w), 0.0);
+        ui.add_space(20.0);
+        let (_, r) = ui.allocate_space(vec2(w, 36.0));
+        let b = composer::pill(ui, kit, r.min, "Delete", false, true);
+        yes = b.clicked();
+        no = composer::pill(ui, kit, pos2(b.rect.max.x + 8.0, r.min.y), "Keep it", false, false).clicked();
+    });
+    if yes {
+        let h = kit.hand.clone();
+        kit.hand.run(async move {
+            h.ask("delete", serde_json::json!({ "path": path })).await?;
+            h.with(|d| d.toast("In the Recycle Bin", Level::Info));
+            Ok(())
+        });
+    }
+    if yes || no || shut {
+        kit.kept.tall.remove("sheet delete");
+        kit.kept.doomed = None;
+    }
+}
+
 fn toasts(ui: &mut Ui, kit: &mut Kit, d: &Desk, window: Rect) {
     let look = kit.look;
     let mut y = window.max.y - 24.0;
@@ -854,6 +898,9 @@ fn frame(ui: &mut Ui, kit: &Kit, window: Rect) {
 }
 
 fn main() -> eframe::Result {
+    if update::first() {
+        return Ok(());
+    }
     #[cfg(windows)]
     if !tray::first() {
         return Ok(());

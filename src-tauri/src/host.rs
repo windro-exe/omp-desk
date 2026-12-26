@@ -51,6 +51,8 @@ struct Tab {
     chrome: BTreeMap<String, Value>,
     /// Dropped with the tab, which starts the countdown to killing a process that will not exit.
     _open: oneshot::Sender<()>,
+    /// Told once its omp has ended, and so has saved for the last time.
+    ended: Arc<tokio::sync::Notify>,
 }
 
 struct Client {
@@ -397,6 +399,7 @@ impl Host {
             let _ = stdin.send(setup.to_string());
         }
         let (open, closed) = oneshot::channel();
+        let ended = Arc::new(tokio::sync::Notify::new());
         self.tabs.lock().unwrap().insert(
             id.clone(),
             Tab {
@@ -410,6 +413,7 @@ impl Host {
                 asks: Default::default(),
                 chrome: Default::default(),
                 _open: open,
+                ended: ended.clone(),
             },
         );
         self.announce();
@@ -458,6 +462,7 @@ impl Host {
             }
             let code = child.wait().await.ok().and_then(|s| s.code());
             let detail = tail.await.unwrap_or_default();
+            ended.notify_one();
             let was_open = host.tabs.lock().unwrap().remove(&tab).is_some();
             host.broadcast(&json!({ "ev": "exit", "tab": tab, "code": code, "detail": detail, "unexpected": was_open }));
             host.announce();
@@ -610,6 +615,26 @@ impl Host {
                     let _ = t.stdin.send(json!({ "id": "host", "type": "abort" }).to_string());
                 }
                 self.announce();
+                Value::Null
+            }
+            // omp writes the file once more as it ends, so that has to be over first.
+            "delete" => {
+                let path = s("path")?.to_string();
+                let file = sessions::saved(&path)?;
+                let open = {
+                    let mut tabs = self.tabs.lock().unwrap();
+                    let id = tabs.iter().find(|(_, t)| t.path.as_deref().is_some_and(|p| sessions::saved(p).is_ok_and(|p| p == file))).map(|(id, _)| id.clone());
+                    id.and_then(|id| tabs.remove(&id))
+                };
+                if let Some(t) = open {
+                    let ended = t.ended.clone();
+                    let _ = t.stdin.send(json!({ "id": "host", "type": "abort" }).to_string());
+                    drop(t);
+                    self.announce();
+                    tokio::time::timeout(Duration::from_secs(20), ended.notified()).await.map_err(|_| "omp has not closed this session yet. Try again in a moment.")?;
+                }
+                blocking(move || sessions::bin(&path)).await?;
+                self.broadcast(&json!({ "ev": "deleted", "path": req["path"] }));
                 Value::Null
             }
             "send" => {

@@ -205,7 +205,22 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
         }
     }
 
-    let area = Rect::from_min_max(pos2(x, y), pos2(r.max.x - 4.0, r.max.y - foot));
+    let news = crate::update::UP.lock().unwrap().offered().map(|v| format!("{v} is here")).filter(|_| seen.page != "settings");
+    if let Some(t) = &news {
+        let b = Rect::from_min_size(pos2(x, r.max.y - foot - 40.0), vec2(w, 38.0));
+        let hit = press(ui, b, "updates", t);
+        p.rect_filled(b, 12.0, if hit.hovered() { look.glow } else { look.wash });
+        art::icon(&p, "download", pos2(if rail { b.center().x } else { 28.0 }, b.center().y), 16.0, look.accent_text);
+        if !rail {
+            p.text(pos2(44.0, b.center().y), Align2::LEFT_CENTER, t, mid(14.0), look.fg);
+            art::icon(&p, "chevron-right", pos2(b.max.x - 16.0, b.center().y), 14.0, look.ink3);
+        }
+        if hit.on_hover_text(t).clicked() {
+            go = Go::Page("updates");
+        }
+    }
+
+    let area = Rect::from_min_max(pos2(x, y), pos2(r.max.x - 4.0, r.max.y - foot - if news.is_some() { 44.0 } else { 0.0 }));
     let mut list = ui.new_child(UiBuilder::new().id_salt("sessions").max_rect(area));
     let hover = p.add(Shape::Noop);
     let mut plates = Row { over: None, rail, chosen: None, pointed: String::new(), carry: None };
@@ -350,6 +365,8 @@ impl Row {
                 h.run(async move { me.close_view(&id).await });
             }));
         }
+        let gone = (s.path.clone(), session_title(s));
+        list.push(choice("trash-2", "Delete", move |_, _, k| k.doomed = Some(gone)));
         kit.menu(at, list);
     }
     fn saved(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &Session, front: Option<&View>, w: f32) {
