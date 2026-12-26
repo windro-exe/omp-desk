@@ -720,6 +720,7 @@ fn tabs(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, r: Rec
     if let Some(id) = chosen {
         s.tab = if s.tab == Some(id) { None } else { Some(id) };
         s.find.clear();
+        s.picker = Default::default();
         if v.tab.is_none() && !v.starting {
             let (h, view) = (kit.hand.clone(), v.id.clone());
             kit.hand.run(async move { h.ensure(&view).await });

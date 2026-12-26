@@ -87,10 +87,11 @@ fn dots(ctx: &Context, shapes: &[ClippedShape], stage: Rect) -> Vec<Dot> {
 }
 impl Cross {
     /// Call it in the frame that still showed the conversation. `letter` is where the great π will stand.
-    pub fn start(&mut self, ctx: &Context, stage: Rect, letter: Rect, now: f64) {
+    /// The message box is left out: it travels.
+    pub fn start(&mut self, ctx: &Context, stage: Rect, letter: Rect, dock: Rect, now: f64) {
         let kept: Vec<ClippedShape> = ctx.graphics(|g| g.get(LayerId::background()).map(|l| l.all_entries().filter(|s| {
             let b = s.shape.visual_bounding_rect();
-            !matches!(s.shape, Shape::Callback(_) | Shape::Noop) && b.min.x >= stage.min.x - 1.0 && b.min.y > 36.0 && b.intersects(s.clip_rect)
+            !matches!(s.shape, Shape::Callback(_) | Shape::Noop) && b.min.x >= stage.min.x - 1.0 && b.min.y > 36.0 && b.intersects(s.clip_rect) && !dock.contains(b.center())
         }).cloned().collect())).unwrap_or_default();
         self.from = ctx.pointer_latest_pos().filter(|_| ctx.input(|i| i.pointer.any_released())).unwrap_or(pos2(stage.center().x, stage.max.y));
         let f = self.from;
@@ -133,14 +134,11 @@ impl Cross {
     pub fn stop(&mut self) {
         (self.old, self.dots) = (vec![], Arc::default());
     }
-    /// Draws over the start screen while it lasts.
-    pub fn paint(&mut self, ui: &mut Ui, stage: Rect, look: &crate::theme::Look, now: f64) {
+    /// What is left of the conversation, under the start screen.
+    pub fn under(&mut self, ui: &Ui, stage: Rect, look: &crate::theme::Look, now: f64) {
         let t = now - self.began;
-        if self.dots.is_empty() && self.old.is_empty() {
+        if self.old.is_empty() {
             return;
-        }
-        if t > END {
-            return self.stop();
         }
         let p = ui.painter().with_clip_rect(stage);
         if t < SWEEP {
@@ -151,6 +149,16 @@ impl Cross {
             p.circle_filled(self.from, (self.far + 40.0) * (t / SWEEP) as f32, look.bg);
         } else {
             self.old.clear();
+        }
+    }
+    /// The dots, over the start screen.
+    pub fn over(&mut self, ui: &Ui, look: &crate::theme::Look, now: f64) {
+        let t = now - self.began;
+        if self.dots.is_empty() {
+            return;
+        }
+        if t > END {
+            return self.stop();
         }
         let (dots, gpu, run) = (self.dots.clone(), self.gpu.clone(), self.run);
         let window = ui.ctx().content_rect();

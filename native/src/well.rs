@@ -398,7 +398,7 @@ pub fn models(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Picker, fi
     let mut c = ui.new_child(UiBuilder::new().id_salt("find").max_rect(Rect::from_min_max(field.min + vec2(36.0, 8.0), field.max)));
     let hint = if all.is_empty() { "Search models".to_string() } else { format!("Search {} models", all.len()) };
     let out = write_in(&mut c, kit, Id::unique(("find model", &v.id)), find, &hint, 14.0, field.width() - 48.0, false);
-    if ui.memory(|m| m.focused().is_none()) {
+    if s.of.is_empty() || ui.memory(|m| m.focused().is_none()) {
         out.response.request_focus();
     }
     ui.add_space(10.0);
@@ -494,7 +494,7 @@ pub fn models(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Picker, fi
     let mut picked: Option<&Value> = take.then_some(m);
 
     // the models
-    let rows = if slim { Rect::from_min_max(right.min + vec2(0.0, 104.0), right.max) } else { Rect::from_min_max(right.min, pos2(right.max.x - 196.0, right.max.y)) }.expand2(vec2(12.0, 0.0));
+    let rows = if slim { Rect::from_min_max(right.min + vec2(0.0, 104.0), right.max) } else { Rect::from_min_max(right.min, pos2(right.max.x - 212.0, right.max.y)) }.expand2(vec2(12.0, 0.0));
     let mut c = ui.new_child(UiBuilder::new().id_salt("rows").max_rect(rows));
     c.set_clip_rect(rows.intersect(ui.clip_rect()));
     c.spacing_mut().item_spacing = Vec2::ZERO;
@@ -556,9 +556,9 @@ pub fn models(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Picker, fi
     // what the one you look at is like
     let x = more(m);
     let size = if slim { 92.0 } else { 168.0 };
-    let side = if slim { right.min } else { pos2(right.max.x - 172.0, right.min.y) };
+    let side = if slim { right.min } else { pos2(right.max.x - 188.0, right.min.y) };
     let room = x["contextWindow"].as_f64().unwrap_or(0.0);
-    print(ui, kit, s, Rect::from_min_size(side + vec2(if slim { 0.0 } else { 2.0 }, 0.0), Vec2::splat(size)), traits(m, room, &x["cost"]), if is(m) { look.accent } else { look.fg });
+    print(ui, kit, s, Rect::from_min_size(side + vec2(if slim { 0.0 } else { 10.0 }, 0.0), Vec2::splat(size)), traits(m, room, &x["cost"]), if is(m) { look.accent } else { look.fg });
     let at = if slim { side + vec2(108.0, 2.0) } else { side + vec2(0.0, size + 16.0) };
     let sees = x["input"].as_array().is_some_and(|l| l.iter().any(|i| i == "image"));
     let facts = [
@@ -570,7 +570,7 @@ pub fn models(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Picker, fi
     for (i, (k, t)) in facts.iter().enumerate() {
         let y = at.y + 10.0 + i as f32 * 24.0;
         ui.painter().text(pos2(at.x, y), Align2::LEFT_CENTER, k, sans(13.0), look.ink3);
-        cut(ui.painter(), pos2(at.x + 70.0, y), t, sans(13.0), look.fg, if slim { 220.0 } else { 104.0 });
+        cut(ui.painter(), pos2(at.x + 70.0, y), t, sans(13.0), look.fg, if slim { 220.0 } else { 118.0 });
     }
 
     if let Some(m) = picked.filter(|_| s.shut.is_none()) {

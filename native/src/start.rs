@@ -243,6 +243,7 @@ impl Start {
         }
 
         let (soft, p) = (p, whole);
+        let (x, right) = (field.min.x, field.max.x);
         p.rect_filled(field, 24.0, look.lift);
         ui.interact(field, ui.scope_id().with("field"), Sense::click());
         let row_y = field.max.y - 9.0 - 19.0;
@@ -326,6 +327,7 @@ impl Start {
             (res.clicked(), if res.hovered() || on { look.fg } else { look.ink2 })
         };
         let p = soft;
+        let full = ui.opacity();
         ui.multiply_opacity(come);
         let r = Rect::from_min_size(line.min, vec2(wide(&p, &folder, mid(14.0)).min(150.0) + 48.0, 38.0));
         let (hit, c) = word(ui, r, "folder", &folder, self.pick == Pick::Folder);
@@ -343,6 +345,7 @@ impl Start {
             self.find.clear();
         }
         self.moons(ui, kit, d, line);
+        ui.set_opacity(full);
         let out = ui.input(|i| i.pointer.any_pressed() && !i.pointer.interact_pos().is_some_and(|q| self.desk.contains(q)));
         if self.pick != Pick::None && (out || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))) {
             self.pick = Pick::None;

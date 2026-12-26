@@ -187,7 +187,7 @@ impl App {
             let window = ctx.content_rect();
             let (tall, side) = ((window.height() * 0.27).clamp(120.0, 250.0), self.wide);
             let now = ctx.input(|i| i.time);
-            self.cross.start(ctx, window.with_min_x(side), Rect::from_center_size(pos2((side + window.width()) / 2.0, 92.0 + tall / 2.0), vec2(520.0, tall)), now);
+            self.cross.start(ctx, window.with_min_x(side), Rect::from_center_size(pos2((side + window.width()) / 2.0, 92.0 + tall / 2.0), vec2(520.0, tall)), self.talk.composer.at.map_or(Rect::NOTHING, |r| Rect::from_min_max(r.min - vec2(20.0, 44.0), window.max)), now);
             (self.start.hold, self.start.from) = (now + cross::LAKE, self.talk.composer.at);
         }
         self.page = "";
@@ -360,10 +360,11 @@ impl eframe::App for App {
                 self.talk.show(ui, &mut kit, &d, v, area, front, false);
             }
         } else {
+            self.cross.under(ui, stage, &look, now);
             self.start.screen(ui, &mut kit, &d, stage, front, &self.bag);
         }
         if home && self.page.is_empty() {
-            self.cross.paint(ui, stage, &look, now);
+            self.cross.over(ui, &look, now);
         } else {
             self.cross.stop();
         }

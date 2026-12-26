@@ -687,6 +687,8 @@ fn deck(ui: &mut Ui, kit: &mut Kit, v: &View, ask: &Value, ends: &[String; 2], c
     let at = a.verdicts.len();
     let mut give: Option<Option<bool>> = None;
     let mut undo = false;
+    // The arrows answer; without this they would also move the focus away.
+    ui.memory_mut(|m| m.set_focus_lock_filter(me, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
     if ui.memory(|m| m.focused().is_none_or(|f| f == me)) {
         ui.input_mut(|i| {
             let mut key = |k| i.consume_key(Modifiers::NONE, k);
@@ -758,6 +760,8 @@ pub fn form(ui: &mut Ui, kit: &mut Kit, v: &View, ask: &Value, me: Id, w: f32) {
     } else {
         ui.add_space(16.0);
         let (_, r) = ui.allocate_space(vec2(w, 38.0));
+        // The card has the keys as soon as it comes up, so Enter sends what is chosen.
+        let send = send || ui.memory(|m| m.has_focus(me)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         if pill(ui, kit, r.min, "Send answer", true, false).clicked() || send {
             reply_to(kit, v, ask, json!({ "data": a.data(&form) }));
         }
