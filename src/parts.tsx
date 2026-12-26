@@ -257,12 +257,15 @@ export function Dial(p: { levels: string[]; value: string; now?: string; onPick:
 /** Words omp acts on, but not inside a path or a name. */
 export const MAGIC = /(?<![\w/\\.:-])(ultrathink|chillax|orchestrate|workflowz|jevify)(?![\w/\\(:-]|\.\w)/
 
+/** A file or folder named with `@`: up to the next space, or in quotes. */
+const FILE = /((?<![^\s(])@(?:"[^"\n]*[/\\.][^"\n]*"|[^\s"]*[/\\.]\S*[^\s.,;:!?)]|[^\s"]*[/\\]))/
+
 const WORDS: Record<string, string> = { ultrathink: 'Thinks as hard as it can', chillax: 'Thinks only briefly', orchestrate: 'Hands the work to agents', workflowz: 'Runs agents in planned steps', jevify: 'Judges a long list in one go' }
 /** What a word does, unless it is switched off in the settings. */
 export const wordDoes = (w: string) => ['enabled', w.replace('workflowz', 'workflow')].every(k => state.settings?.[`magicKeywords.${k}`]?.value !== false) && WORDS[w]
 /** Text in which those words move the way omp will work: each has its own rhythm. */
 export const Magic = (p: { text: string }) => (
-	<For each={p.text.split(MAGIC)}>{(t, i) => i() % 2 ? <mark class={wordDoes(t) ? `magic ${t}` : ''}><For each={[...t]}>{(c, n) => <span style={{ '--i': n(), '--r': (n() * 7) % 5 }}>{c}</span>}</For></mark> : t}</For>
+	<For each={p.text.split(FILE)}>{(part, at) => at() % 2 ? <span class="at">{part}</span> : <For each={part.split(MAGIC)}>{(t, i) => i() % 2 ? <mark class={wordDoes(t) ? `magic ${t}` : ''}><For each={[...t]}>{(c, n) => <span style={{ '--i': n(), '--r': (n() * 7) % 5 }}>{c}</span>}</For></mark> : t}</For>}</For>
 )
 
 /** A row of dots filled up to `at` (0 to 1). */

@@ -599,7 +599,15 @@ fn beside(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, bench: &mut bench::Ben
         if slide > 0.0 {
             bench.last = kit.kept.panel.unwrap_or(bench.last);
             area.max.x -= full * slide;
-            let r = Rect::from_min_size(area.right_top(), vec2(full, whole.height()));
+            let mut r = Rect::from_min_size(area.right_top(), vec2(full, whole.height()));
+            if chat::housed(kit, d, v) {
+                let tall = kit.kept.tall.get("stage under").map_or(200.0, |t| t.1);
+                r.max.y -= (tall + 36.0).min(whole.height() * 0.6);
+                let at = Rect::from_min_size(r.left_bottom() + vec2(14.0, 10.0), vec2(full - 34.0, tall));
+                let mut c = ui.new_child(UiBuilder::new().id_salt("stage under").max_rect(at));
+                let tall = chat::stage(&mut c, kit, v, &mut bench.stage, at, true);
+                kit.kept.tall.insert("stage under".into(), (0, tall));
+            }
             let mut c = ui.new_child(UiBuilder::new().id_salt("bench").max_rect(r));
             c.set_clip_rect(r.intersect(whole));
             bench.show(&mut c, kit, d, v, bench.last, r);
@@ -613,8 +621,11 @@ impl Talk {
     fn show(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, area: Rect, front: bool, split: bool) {
         let look = kit.look;
         let w = match d.prefs.width.as_str() { "narrow" => 640.0, "wide" => 980.0, "full" => f32::INFINITY, _ => 816.0 }.min(area.width()) - 48.0;
-        let x = area.center().x - w / 2.0;
-        // The room beside the column, for notes and the stage of the workers.
+        // The room beside the column, for notes and the stage of the workers. For the stage the column moves over.
+        let housed = chat::housed(kit, d, v);
+        let aside = v.vibe() && !housed && area.width() >= 884.0;
+        let w = if aside { w.min(area.width() - 324.0) } else { w };
+        let x = if aside { (area.center().x - w / 2.0).min(area.max.x - 300.0 - w) } else { area.center().x - w / 2.0 };
         let room = area.max.x - (x + w) - 24.0;
         let roomy = room >= 230.0;
         self.head(ui, kit, d, v, area, split);
@@ -639,7 +650,7 @@ impl Talk {
             ui.painter().text(pos2(area.center().x, mid_y + 180.0), Align2::CENTER_CENTER, "/ commands     @ files     ! shell", mono(12.25), look.ink3);
         } else {
             self.scroll.over = 0.0;
-            if v.vibe() && roomy {
+            if v.vibe() && roomy && !housed {
                 // The stage stands beside the conversation, at its lower end.
                 let column = w;
                 let w = (room - 40.0).min(300.0);
@@ -647,7 +658,7 @@ impl Talk {
                 let r = Rect::from_min_size(pos2(area.max.x - 20.0 - w, area.max.y - 26.0 - tall), vec2(w, tall));
                 self.scroll.over = tall + 40.0;
                 chat::transcript(ui, kit, d, v, &mut self.scroll, talk, x, column, room);
-                let tall = chat::stage(ui, kit, v, &mut self.stage, r);
+                let tall = chat::stage(ui, kit, v, &mut self.stage, r, true);
                 kit.kept.tall.insert("stage beside".into(), (0, tall));
             } else {
                 chat::transcript(ui, kit, d, v, &mut self.scroll, talk, x, w, room);

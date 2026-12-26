@@ -43,6 +43,8 @@ struct Doing {
 pub struct Bench {
     of: (String, &'static str),
     since: f64,
+    /// The workers of Vibe, under the panel.
+    pub stage: crate::chat::Stage,
     /// Stays drawn while the panel slides away.
     pub last: &'static str,
     text: String,
@@ -237,7 +239,7 @@ impl Bench {
         // A plugin's panel goes when the plugin does.
         let panel = if tabs.iter().any(|t| t.0 == panel) { panel } else { "info" };
         if self.of.0 != v.id {
-            *self = Self { of: (v.id.clone(), panel), since: kit.now, last: self.last, root: v.cwd.clone(), dir: v.cwd.clone(), ..Self::default() };
+            *self = Self { of: (v.id.clone(), panel), since: kit.now, last: self.last, stage: Default::default(), root: v.cwd.clone(), dir: v.cwd.clone(), ..Self::default() };
             let (h, id) = (kit.hand.clone(), v.id.clone());
             kit.hand.run(async move { h.refresh_git(&id).await; Ok(()) });
         } else if self.of.1 != panel {

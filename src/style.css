@@ -53,6 +53,8 @@ a, .link { color: var(--mdLink); }
 .tag.warn { color: var(--warning); }
 .hint { color: var(--ink3); }
 mark { background: none; color: var(--accent-text); font-weight: 540; }
+.at { color: var(--accent-text); }
+.bubble .at { padding: 0.12em 0.36em; border-radius: 5px; background: var(--wash); font: 0.893em/1.5 var(--mono); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .plate { position: fixed; z-index: 40; pointer-events: none; box-shadow: var(--shade); }
 .swap { animation: swap .42s var(--out); }
 @keyframes swap { from { opacity: 0; transform: translateY(.5em); } }

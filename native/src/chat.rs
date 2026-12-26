@@ -387,20 +387,64 @@ pub fn magic(text: &str) -> Vec<(std::ops::Range<usize>, &'static str)> {
 pub fn acts(d: &Desk, word: &str) -> bool {
     ["enabled", word.replace("workflowz", "workflow").as_str()].iter().all(|k| d.settings[format!("magicKeywords.{k}")]["value"] != false)
 }
-/// What you said, with the words omp acts on marked.
+/// Where a file or folder is named with `@`: up to the next space, or in quotes.
+fn mentions(text: &str) -> Vec<std::ops::Range<usize>> {
+    let (mut out, mut from) = (vec![], 0);
+    while let Some(i) = text[from..].find('@').map(|i| i + from) {
+        from = i + 1;
+        if text[..i].chars().next_back().is_some_and(|c| !c.is_whitespace() && c != '(') {
+            continue;
+        }
+        let rest = &text[from..];
+        let n = match rest.strip_prefix('"') {
+            Some(q) => q.find(['"', '\n']).filter(|n| *n > 0 && q[*n..].starts_with('"')).map_or(0, |n| n + 2),
+            None => rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']).len(),
+        };
+        // `@someone` is no file.
+        if rest[..n].contains(['/', '\\', '.']) {
+            out.push(i..from + n);
+            from += n;
+        }
+    }
+    out
+}
+/// Files named in a message that was sent stand on a plate, as code does.
+fn plated(mut job: text::LayoutJob, look: &crate::theme::Look, size: f32) -> text::LayoutJob {
+    let mut after = false;
+    for s in &mut job.sections {
+        let file = s.format.color == look.accent_text && job.text[s.byte_range.start.0..].starts_with('@');
+        if file || after {
+            s.leading_space = crate::md::CHIP;
+        }
+        if file {
+            (s.format.background, s.format.font_id) = (look.wash, FontId::monospace(size * 0.893));
+        }
+        after = file;
+    }
+    job
+}
+/// What you said, with the words omp acts on and the files marked.
 pub fn said(kit: &mut Kit, text: &str, size: f32, width: f32) -> text::LayoutJob {
     let look = kit.look;
     let mut job = say("", sans(size), size * 1.5, look.fg, width);
     let ink = |c: Color32| TextFormat { font_id: sans(size), line_height: Some(size * 1.5), color: c, ..Default::default() };
     let mut from = 0;
-    for (r, _) in magic(text) {
+    let files = mentions(text);
+    let mut marks: Vec<_> = magic(text).into_iter().map(|m| (m.0, false)).filter(|m| !files.iter().any(|f| f.contains(&m.0.start))).collect();
+    marks.extend(files.iter().map(|f| (f.clone(), true)));
+    marks.sort_by_key(|m| m.0.start);
+    for (r, file) in marks {
         job.append(&text[from..r.start], 0.0, ink(look.fg));
+        from = r.end;
+        if file {
+            job.append(&text[r], 0.0, ink(look.accent_text));
+            continue;
+        }
         let t = kit.beat();
         for (i, c) in text[r.clone()].chars().enumerate() {
             let k = if kit.moving { 0.5 + 0.5 * (t * 3.0 - i as f32 * 0.55).sin() } else { 0.0 };
             job.append(c.encode_utf8(&mut [0; 4]), 0.0, ink(crate::theme::blend(look.accent_text, look.fg, k)));
         }
-        from = r.end;
     }
     job.append(&text[from..], 0.0, ink(look.fg));
     job
@@ -411,7 +455,7 @@ fn user(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item, blocks: &[B
     ui.add_space(if i == 0 { 8.0 } else { 28.0 * room });
     let most = (t.w * 0.86).min(543.0) - 32.0;
     let jobs: Vec<(Option<text::LayoutJob>, Option<(&str, &str)>)> = blocks.iter().filter_map(|b| match b {
-        Block::Text(x) => Some((Some(said(kit, x.trim(), 14.0, most)), None)),
+        Block::Text(x) => Some((Some(plated(said(kit, x.trim(), 14.0, most), look, 14.0)), None)),
         Block::Image { data, mime } => Some((None, Some((data.as_str(), mime.as_str())))),
         _ => None,
     }).collect();
@@ -759,7 +803,7 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
         let end = s.tall.max(area.height());
         let left = end - s.low;
         // Far away it goes there at once: nobody can read what would rush past.
-        s.low = if fresh || !kit.moving || left.abs() < 0.5 || left > area.height() { end } else { ui.ctx().request_repaint(); end - left * (-15.0 * ui.input(|i| i.stable_dt).min(0.05)).exp() };
+        s.low = if fresh || !kit.moving || left.abs() < 0.5 || left.abs() > area.height() { end } else { ui.ctx().request_repaint(); end - left * (-15.0 * ui.input(|i| i.stable_dt).min(0.05)).exp() };
         scroll = scroll.vertical_scroll_offset(s.low - area.height());
     }
     if s.stuck && !s.held.is_empty() {
@@ -855,7 +899,8 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
             }
             for text in &v.sending {
                 ui.add_space(if items.is_empty() { 8.0 } else { 28.0 * room });
-                let job = said(kit, text.trim(), 14.0, (w * 0.86).min(543.0) - 32.0);
+                let mut job = plated(said(kit, text.trim(), 14.0, (w * 0.86).min(543.0) - 32.0), look, 14.0);
+                job.sections.iter_mut().for_each(|s| s.format.background = Color32::TRANSPARENT);
                 let g = ui.painter().layout_job(job);
                 let (_, r) = ui.allocate_space(vec2(w, g.size().y + 24.0));
                 let b = r.with_min_x(r.max.x - g.size().x - 32.0);
@@ -923,6 +968,8 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
     } else if left < 24.0 && (wheel < 0.0 || bar && pulled > 0.0) {
         s.stuck = true;
     }
+    // The conversation came back shorter and ends above what is in sight.
+    s.stuck |= s.back.is_none() && offset > 0.0 && offset >= s.tall - 32.0;
     // The row that was pressed stays where it is. If the end is still in sight afterwards, the page follows again.
     if kit.kept.turns != before {
         (s.stuck, s.peek) = (false, Some(kit.now + 0.35));
@@ -1077,19 +1124,26 @@ pub struct Stage {
     dots: Vec<[f32; 4]>,
     news: HashMap<String, (bool, f64, f64)>,
 }
-pub fn stage(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Stage, r: Rect) -> f32 {
+/// Whether the stage has its place under the open panel.
+pub fn housed(kit: &Kit, d: &Desk, v: &View) -> bool {
+    v.vibe() && kit.kept.panel.is_some() && d.current == v.id
+}
+/// `named`: with its name and the way out, where nothing above it says so already.
+pub fn stage(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Stage, r: Rect, named: bool) -> f32 {
     let look = kit.look;
     let mut crew: Vec<&Value> = v.agents.values().filter(|a| crate::desk::tier(a).is_some()).collect();
     crew.sort_by_key(|a| a["index"].as_i64());
     let id = |a: &Value| a["id"].as_str().unwrap_or_default().to_string();
     let t = kit.beat();
-    art::lettering(ui.painter(), r.min + vec2(12.0, 8.0), "vibe", 24.0, look.accent_text, 9.0);
-    let leave = link(ui, kit, pos2(r.max.x - 48.0, r.min.y + 20.0), "Leave", look.accent_text);
-    if leave.clicked() {
+    if named {
+        art::lettering(ui.painter(), r.min + vec2(12.0, 8.0), "vibe", 24.0, look.accent_text, 9.0);
+    }
+    if named && link(ui, kit, pos2(r.max.x - 48.0, r.min.y + 20.0), "Leave", look.accent_text).clicked() {
         let (h, id) = (kit.hand.clone(), v.id.clone());
         kit.later(move |_, _, _| { let me = h.clone(); h.run(async move { me.prompt(&id, "/vibe", vec![], None).await }) });
     }
-    let from = pos2(r.center().x, r.min.y + 28.0);
+    // In a narrow place the rings go under the name instead of beside it.
+    let from = pos2(r.center().x, r.min.y + if named && r.width() < 370.0 { 72.0 } else { 28.0 });
     let k = 24.0 / 28.5;
     let glow = if v.busy() || !v.asks.is_empty() { 0.5 - 0.5 * (t * 3.4).cos() } else { 0.0 };
     art::lettering(ui.painter(), pos2(from.x - 8.0 * k - 2.0, from.y - 12.0 * k - 3.0), "π", 24.0, crate::theme::blend(look.fg, look.accent, glow), 9.0);
@@ -1207,6 +1261,9 @@ mod tests {
     }
     #[test]
     fn magic_words_stand_alone() {
+        let files = |t: &str| mentions(t).into_iter().map(|r| t[r].to_string()).collect::<Vec<_>>();
+        assert_eq!(files("see @C:/a/b.json, (@src/) and @\"a b/c.rs\"."), ["@C:/a/b.json", "@src/", "@\"a b/c.rs\""]);
+        assert!(files("me@x.org @someone @ \"@\" @\"a.b").is_empty());
         let found = |t: &str| magic(t).len();
         assert_eq!((found("please ultrathink about chillax."), found("src/ultrathink"), found("ultrathink.ts"), found("ultrathinking"), found("ultrathink(")), (2, 0, 0, 0, 0));
     }

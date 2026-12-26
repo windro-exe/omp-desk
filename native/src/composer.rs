@@ -543,7 +543,7 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
     top = crate::beside::strips(ui, kit, v, top, x, w);
     top = bars(ui, kit, v, top, x, w, roomy);
     top -= crate::chat::drum(ui, kit, v, drum, top, x, w, end);
-    if v.vibe() && !roomy {
+    if v.vibe() && !roomy && !crate::chat::housed(kit, d, v) {
         top -= 40.0;
         let n = v.agents.values().filter(|a| crate::desk::tier(a).is_some()).count();
         let r = Rect::from_min_size(pos2(x, top), vec2(w, 40.0));
@@ -561,7 +561,7 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
         if open {
             top -= stand(ui, kit, "stage tall", top, x, w, |ui, kit| {
                 let r = ui.max_rect();
-                let tall = crate::chat::stage(ui, kit, v, stage, r);
+                let tall = crate::chat::stage(ui, kit, v, stage, r, false);
                 ui.allocate_space(vec2(w, tall));
             });
         }

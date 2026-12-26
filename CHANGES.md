@@ -2,6 +2,12 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.3 (26 December 2026)
+
+- Files and folders you name with @ stand out in your messages, on the computer and on the phone.
+- Vibe has its place on the right: under the open panel, or beside the chat, which moves over for it. The second "vibe, Leave" line is gone.
+- A chat that comes back shorter when omp starts no longer leaves you looking at an empty page.
+
 ## 0.6.2 (26 December 2026)
 
 - On the computer the mouse wheel glides: the page speeds up, runs on and comes to rest, and the chat follows new text the same way.
