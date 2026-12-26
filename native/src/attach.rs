@@ -74,6 +74,20 @@ pub fn dropped(h: &Hand, cwd: String, paths: Vec<String>, put: impl Fn(&mut Desk
         Ok(())
     });
 }
+/// A picture from the clipboard.
+pub fn pasted(h: &Hand, pic: std::sync::Arc<ColorImage>, put: impl FnOnce(&mut Desk, Image) + Send + 'static) {
+    let me = h.clone();
+    h.run(async move {
+        let data = tokio::task::spawn_blocking(move || {
+            let mut png = vec![];
+            let raw: Vec<u8> = pic.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+            image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), &raw, pic.width() as u32, pic.height() as u32, image::ExtendedColorType::Rgba8).map(|()| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png))
+        });
+        let data = data.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        me.with(|d| put(d, Image { data, mime: "image/png".into() }));
+        Ok(())
+    });
+}
 async fn read(h: &Hand, cwd: &str, path: String) -> Result<Take, String> {
     if let Some(mime) = picture(&path) {
         let f = h.ask("file", json!({ "path": path })).await?;

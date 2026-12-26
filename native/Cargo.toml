@@ -1,13 +1,13 @@
 [package]
 name = "omp-desk-native"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 crypto_secretbox = "0.1"
-eframe = { version = "0.38", default-features = false, features = ["glow", "accesskit"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "accesskit", "clipboard"] }
 futures-util = "0.3"
 getrandom = "0.3"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }

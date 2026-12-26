@@ -17,14 +17,109 @@ pub struct Choice {
     pub label: String,
     pub hint: String,
     pub run: Later,
+    /// A line stands above it: another kind of thing begins.
+    pub apart: bool,
+    /// It takes something away.
+    pub bad: bool,
+}
+impl Choice {
+    pub fn apart(self) -> Self {
+        Self { apart: true, ..self }
+    }
+    pub fn hint(self, hint: impl Into<String>) -> Self {
+        Self { hint: hint.into(), ..self }
+    }
 }
 pub fn choice(icon: &'static str, label: impl Into<String>, run: impl FnOnce(&Hand, &mut Desk, &mut Kept) + 'static) -> Choice {
-    Choice { icon, label: label.into(), hint: String::new(), run: Box::new(run) }
+    Choice { icon, label: label.into(), hint: String::new(), run: Box::new(run), apart: false, bad: false }
+}
+pub fn copying(label: &str, text: String) -> Choice {
+    choice("copy", label, move |_, d, k| {
+        k.clip = Some(text);
+        d.toast("Copied", crate::convo::Level::Info);
+    })
+}
+/// Puts words of the conversation before what you are about to write.
+pub fn quoting(view: &str, text: String) -> Choice {
+    let view = view.to_string();
+    choice("quote", "Quote in message", move |_, _, k| {
+        let said = k.drafts.entry(view).or_default();
+        *said = quoted(said, &text);
+        k.written = true;
+    })
+}
+fn quoted(said: &str, text: &str) -> String {
+    let lines: Vec<String> = text.trim().lines().map(|l| format!("> {l}").trim_end().into()).collect();
+    format!("{}{}\n\n", if said.trim().is_empty() { String::new() } else { format!("{}\n\n", said.trim_end()) }, lines.join("\n"))
 }
 pub struct Menu {
     pub at: Pos2,
     pub list: Vec<Choice>,
     pub born: f64,
+    /// The one the arrow keys are on.
+    on: Option<usize>,
+    go: bool,
+    shut: bool,
+}
+impl Menu {
+    fn key(&mut self, key: Key) {
+        let n = self.list.len();
+        match key {
+            Key::ArrowDown => self.on = Some(self.on.map_or(0, |i| (i + 1) % n)),
+            Key::ArrowUp => self.on = Some(self.on.map_or(n - 1, |i| (i + n - 1) % n)),
+            Key::Enter => self.go = self.on.is_some(),
+            _ => self.shut = true,
+        }
+    }
+}
+/// What a right click in a text field can do to it. Nothing here means all of it is selected.
+pub type Edit = (Id, Option<ViewportCommand>);
+/// Which text field the pointer is in, and whether it hides what is typed.
+pub fn in_field(ui: &Ui, kit: &Kit, res: &Response, hidden: bool) {
+    if kit.kept.right.is_some() && ui.rect_contains_pointer(res.rect) {
+        ui.data_mut(|d| d.insert_temp(Id::unique("field"), (res.id, hidden)));
+    }
+}
+/// Words that are selected are told only when a drawing ends.
+pub struct Picks(pub Arc<std::sync::Mutex<String>>);
+impl Plugin for Picks {
+    fn debug_name(&self) -> &'static str {
+        "Picks"
+    }
+    fn output_hook(&mut self, _: &Context, out: &mut FullOutput) {
+        for c in &out.platform_output.commands {
+            if let OutputCommand::TextSelectionSettled(t) = c {
+                *self.0.lock().unwrap() = t.clone();
+            }
+        }
+    }
+}
+/// Takes from the window what a menu answers to, before anything else sees it. The right button would end a selection as the left one does,
+/// so only its place is kept; `turns` where it also turns the map.
+pub fn aside(raw: &mut RawInput, kept: &mut Kept, turns: bool) {
+    kept.right = None;
+    raw.events.retain(|e| match e {
+        Event::PointerButton { button: PointerButton::Secondary, pressed, pos, .. } => {
+            if !pressed {
+                kept.right = Some(*pos);
+            }
+            turns
+        }
+        Event::PointerButton { button: PointerButton::Primary, pressed: true, .. } if kept.menu.is_none() => {
+            kept.picked.lock().unwrap().clear();
+            true
+        }
+        Event::Key { key: key @ (Key::ArrowDown | Key::ArrowUp | Key::Enter | Key::Escape), pressed, .. } => match &mut kept.menu {
+            Some(m) => {
+                if *pressed {
+                    m.key(*key);
+                }
+                false
+            }
+            None => true,
+        },
+        _ => true,
+    });
 }
 /// What the window remembers for itself between two drawings.
 #[derive(Default)]
@@ -39,6 +134,15 @@ pub struct Kept {
     /// Goes up with everything that can change the height of a row.
     pub turns: u64,
     pub menu: Option<Menu>,
+    /// Where the right button was let go, until something there answers with its menu.
+    pub right: Option<Pos2>,
+    /// The words that are selected in a conversation.
+    pub picked: Arc<std::sync::Mutex<String>>,
+    pub edit: Option<Edit>,
+    /// The view that goes back to its end.
+    pub end: Option<String>,
+    /// The project whose instructions were asked for.
+    pub guide: Option<String>,
     /// What is typed into each view's box.
     pub drafts: HashMap<String, String>,
     pub panel: Option<&'static str>,
@@ -153,8 +257,27 @@ impl Kit<'_> {
     }
     pub fn menu(&mut self, at: Pos2, list: Vec<Choice>) {
         if !list.is_empty() {
-            self.kept.menu = Some(Menu { at, list, born: self.now });
+            self.kept.menu = Some(Menu { at, list, born: self.now, on: None, go: false, shut: false });
         }
+    }
+    /// Whether the right button was used here. The first to ask has it, so what lies inside asks before what holds it.
+    pub fn asked(&mut self, ui: &Ui, r: Rect) -> Option<Pos2> {
+        self.kept.right.take_if(|_| ui.rect_contains_pointer(r))
+    }
+    /// A menu in the conversation. Words that are selected come first.
+    pub fn talk_menu(&mut self, ui: &Ui, at: Pos2, view: &str, mut list: Vec<Choice>) {
+        let picked = self.picked(ui);
+        if !picked.is_empty() {
+            if let Some(c) = list.first_mut() {
+                c.apart = true;
+            }
+            list.splice(0..0, [copying("Copy selected text", picked.clone()).hint("Ctrl+C"), Choice { label: "Quote selected text".into(), ..quoting(view, picked) }]);
+        }
+        self.menu(at, list);
+    }
+    fn picked(&self, ui: &Ui) -> String {
+        let on = ui.ctx().plugin::<LabelSelectionState>().lock().has_selection();
+        if on { self.kept.picked.lock().unwrap().trim().to_string() } else { String::new() }
     }
 }
 
@@ -294,10 +417,7 @@ pub fn pretty(p: &Painter, text: &str, font: FontId, line: f32, color: Color32, 
 /// What a click on a name in the conversation offers.
 pub fn offers(w: Where, s: Spot) -> Vec<Choice> {
     let Where { cwd, view, explorer, git } = w;
-    let copy = |t: String| choice("copy", "Copy", move |_, d, k| {
-        k.clip = Some(t);
-        d.toast("Copied", crate::convo::Level::Info);
-    });
+    let copy = |t: String| copying("Copy", t);
     match s {
         Spot::Site(url) => {
             let u = url.clone();
@@ -377,7 +497,9 @@ pub fn names(ui: &Ui, kit: &mut Kit, set: &Set, w: Where) {
 }
 fn point(ui: &Ui, kit: &mut Kit, res: &Response, s: Spot, w: Where) {
     ui.set_cursor_icon(CursorIcon::PointingHand);
-    if res.clicked() || res.secondary_clicked() {
+    if let Some(at) = kit.asked(ui, res.rect) {
+        kit.talk_menu(ui, at, w.view, offers(w, s));
+    } else if res.clicked() {
         let list = offers(w, s);
         kit.menu(res.interact_pointer_pos().unwrap_or(res.rect.left_bottom()) + vec2(-8.0, 12.0), list);
     }
@@ -392,6 +514,9 @@ fn press_run(ui: &Ui, kit: &mut Kit, set: &Set, runs: &[Run], w: Where) {
             if set.res.clicked() {
                 let u = url.clone();
                 kit.later(move |h, _, _| ask(h, "browse", json!({ "url": u })));
+            }
+            if let Some(at) = kit.asked(ui, set.res.rect) {
+                kit.talk_menu(ui, at, w.view, offers(w, Spot::Site(url.clone())));
             }
             set.res.clone().on_hover_text_at_pointer(url);
         }
@@ -499,7 +624,8 @@ pub fn reply(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink:
                 }
                 // More than one line is for you to go through: a terminal would run them all at once.
                 let runs = matches!(lang.to_ascii_lowercase().as_str(), "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "terminal" | "cmd" | "bat" | "powershell" | "pwsh" | "ps1" | "ps");
-                if runs && let Some(c) = spot::command(body) {
+                let one = spot::command(body).filter(|_| runs);
+                if let Some(c) = one.clone() {
                     let label = "Run in terminal";
                     if link(ui, kit, pos2(end - 22.0 - wide(ui.painter(), label, sans(14.0)), y), label, look.ink3).clicked() {
                         let cwd = w.cwd.to_string();
@@ -507,6 +633,15 @@ pub fn reply(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink:
                     }
                 }
                 code(ui, kit, md::colour(body, lang, look, 12.6, 20.2, look.token("mdCodeBlock")), x, width, true, f32::INFINITY, w);
+                if let Some(at) = kit.asked(ui, Rect::from_min_max(r.min + vec2(x, 0.0), pos2(r.min.x + x + width, ui.cursor().min.y))) {
+                    let mut list = vec![copying("Copy code", body.clone())];
+                    if let Some(c) = one {
+                        let cwd = w.cwd.to_string();
+                        list.push(choice("terminal", "Run in terminal…", move |_, _, k| k.run = Some((cwd, c))));
+                    }
+                    list.push(quoting(w.view, body.clone()));
+                    kit.talk_menu(ui, at, w.view, list);
+                }
             }
             Kind::Table(rows) => table(ui, kit, rows, x, width, text_ink, n, w),
         }
@@ -528,7 +663,9 @@ fn table(ui: &mut Ui, kit: &mut Kit, rows: &[Vec<Vec<Run>>], left: f32, width: f
     }
     let size = |i: usize, width: f32| rows.iter().enumerate().filter_map(|(r, row)| Some(ui.painter().layout_job(set(row.get(i)?, r == 0, width)).size().x)).fold(0.0, f32::max) + 1.0;
     let full: Vec<f32> = (0..cols).map(|i| size(i, f32::INFINITY)).collect();
-    let least: Vec<f32> = (0..cols).map(|i| size(i, 1.0).min(full[i])).collect();
+    // As narrow as the longest word. shortcut: a word over 240 points still breaks, or one address would push the rest out of sight.
+    let word = |r: usize, c: &[Run]| { let mut j = set(c, r == 0, f32::INFINITY); j.text = j.text.replace(' ', "\n"); ui.painter().layout_job(j).size().x + 1.0 };
+    let least: Vec<f32> = (0..cols).map(|i| rows.iter().enumerate().filter_map(|(r, row)| Some(word(r, row.get(i)?))).fold(0.0, f32::max).min(240.0).min(full[i])).collect();
     let room = width - 14.0 * cols as f32;
     let (all, need) = (full.iter().sum::<f32>(), least.iter().sum::<f32>());
     let k = if all <= room { 1.0 } else { ((room - need) / (all - need).max(1.0)).clamp(0.0, 1.0) };
@@ -563,11 +700,43 @@ fn table(ui: &mut Ui, kit: &mut Kit, rows: &[Vec<Vec<Run>>], left: f32, width: f
 
 /// The open menu, above everything. A press beside it or Escape shuts it.
 pub fn menus(ui: &Ui, kit: &mut Kit, window: Rect) {
-    let Some(m) = kit.kept.menu.take() else { return };
+    if let Some((id, what)) = kit.kept.edit.take() {
+        ui.memory_mut(|m| m.request_focus(id));
+        match what {
+            Some(c) => ui.ctx().send_viewport_cmd(c),
+            None => if let Some(mut st) = text_edit::TextEditState::load(ui.ctx(), id) {
+                st.cursor.set_char_range(Some(text::CCursorRange::two(text::CCursor::new(0), text::CCursor::new(usize::MAX))));
+                st.store(ui.ctx(), id);
+            },
+        }
+        ui.ctx().request_repaint();
+    }
+    // Nothing of its own answered: a text field has the usual, and selected words can be copied anywhere.
+    let field = ui.data_mut(|d| { let f = d.get_temp::<(Id, bool)>(Id::unique("field")); d.remove::<(Id, bool)>(Id::unique("field")); f });
+    if let Some(at) = kit.kept.right.take() {
+        kit.kept.menu = None;
+        if let Some((id, hidden)) = field {
+            let some = !hidden && text_edit::TextEditState::load(ui.ctx(), id).and_then(|s| s.cursor.char_range()).is_some_and(|r| !r.is_empty());
+            let edit = |icon, label: &str, hint: &str, what: Option<ViewportCommand>| choice(icon, label, move |_, _, k| k.edit = Some((id, what))).hint(hint);
+            let mut list = vec![];
+            if some {
+                list.extend([edit("scissors", "Cut", "Ctrl+X", Some(ViewportCommand::RequestCut)), edit("copy", "Copy", "Ctrl+C", Some(ViewportCommand::RequestCopy))]);
+            }
+            list.extend([edit("clipboard-paste", "Paste", "Ctrl+V", Some(ViewportCommand::RequestPaste)), edit("text-select", "Select all", "Ctrl+A", None).apart()]);
+            kit.menu(at, list);
+        } else {
+            let picked = kit.picked(ui);
+            if !picked.is_empty() {
+                kit.menu(at, vec![copying("Copy", picked).hint("Ctrl+C")]);
+            }
+        }
+    }
+    let Some(mut m) = kit.kept.menu.take() else { return };
     let look = kit.look;
     let p = ui.painter();
     let w = m.list.iter().map(|c| wide(p, &c.label, sans(14.0)) + if c.hint.is_empty() { 0.0 } else { wide(p, &c.hint, sans(12.25)) + 24.0 }).fold(0.0, f32::max) + 62.0;
-    let full = m.list.len() as f32 * 36.0;
+    const GAP: f32 = 11.0;
+    let full = m.list.len() as f32 * 36.0 + m.list.iter().filter(|c| c.apart).count() as f32 * GAP;
     let size = vec2(w.max(180.0), full.min(432.0).min(window.height() - 80.0) + 12.0);
     let at = pos2(m.at.x.min(window.max.x - size.x - 8.0).max(8.0), if m.at.y + size.y > window.max.y - 8.0 { (m.at.y - size.y - 24.0).max(8.0) } else { m.at.y });
     let k = if kit.moving { ((kit.now - m.born) as f32 / 0.16).clamp(0.0, 1.0) } else { 1.0 };
@@ -582,28 +751,39 @@ pub fn menus(ui: &Ui, kit: &mut Kit, window: Rect) {
         p.rect_filled(r, 14.0, look.lift2);
         let mut c = ui.new_child(UiBuilder::new().max_rect(r.shrink(6.0)));
         c.spacing_mut().item_spacing = Vec2::ZERO;
-        ScrollArea::vertical().id_salt(m.born.to_bits()).auto_shrink(false).show_rows(&mut c, 36.0, m.list.len(), |ui, range| for i in range {
+        ScrollArea::vertical().id_salt(m.born.to_bits()).auto_shrink(false).show(&mut c, |ui| for i in 0..m.list.len() {
             let c = &m.list[i];
+            if c.apart {
+                let (_, g) = ui.allocate_space(vec2(size.x - 12.0, GAP));
+                ui.painter().hline(g.min.x + 8.0..=g.max.x - 8.0, g.center().y, Stroke::new(1.0, look.hair));
+            }
             let (_, row) = ui.allocate_space(vec2(size.x - 12.0, 36.0));
             let res = press(ui, row, ("choice", i), &c.label);
-            if res.hovered() || res.has_focus() {
+            if res.hovered() && ui.input(|i| i.pointer.is_moving()) {
+                m.on = Some(i);
+            }
+            if m.on == Some(i) {
                 ui.painter().rect_filled(row, 10.0, look.wash);
+                if !res.hovered() {
+                    res.scroll_to_me(None);
+                }
             }
+            let ink = if c.bad { look.bad } else { look.fg };
             if !c.icon.is_empty() {
-                art::icon(ui.painter(), c.icon, pos2(row.min.x + 18.0, row.center().y), 15.0, look.ink2);
+                art::icon(ui.painter(), c.icon, pos2(row.min.x + 18.0, row.center().y), 15.0, if c.bad { ink } else { look.ink2 });
             }
-            ui.painter().text(pos2(row.min.x + 38.0, row.center().y), Align2::LEFT_CENTER, &c.label, sans(14.0), look.fg);
+            ui.painter().text(pos2(row.min.x + 38.0, row.center().y), Align2::LEFT_CENTER, &c.label, sans(14.0), ink);
             ui.painter().text(pos2(row.max.x - 12.0, row.center().y), Align2::RIGHT_CENTER, &c.hint, sans(12.25), look.ink3);
             if res.clicked() {
                 done = Some(i);
             }
         });
     });
-    let (out, esc) = ui.input_mut(|i| (i.pointer.any_pressed() && !i.pointer.interact_pos().is_some_and(|q| r.contains(q)), i.consume_key(Modifiers::NONE, Key::Escape)));
-    match done {
+    let out = ui.input(|i| i.pointer.any_pressed() && !i.pointer.interact_pos().is_some_and(|q| r.contains(q)));
+    match done.or(m.on.filter(|_| m.go)) {
         Some(i) => kit.later.push(m.list.into_iter().nth(i).expect("pressed").run),
         // The press that opened it is still going on in its first drawing.
-        None if esc || out && m.born != kit.now => {}
+        None if m.shut || out && m.born != kit.now => {}
         None => kit.kept.menu = Some(m),
     }
 }
@@ -696,5 +876,20 @@ mod tests {
         assert_eq!((money(0.0123), money(4.5)), ("$0.012".into(), "$4.50".into()));
         assert_eq!(strip("\x1b[31mred\x1b[0m\r\nb\x1b]0;t\x07"), "red\nb");
         assert_eq!(mention("C:\\a b\\c"), "@\"C:/a b/c\" ");
+    }
+    #[test]
+    fn a_quote_goes_after_what_is_written() {
+        assert_eq!((quoted("", "a\n\nb "), quoted("Hi \n", "a")), ("> a\n>\n> b\n\n".into(), "Hi\n\n> a\n\n".into()));
+    }
+    #[test]
+    fn the_arrow_keys_go_round_a_menu() {
+        let mut m = Menu { at: Pos2::ZERO, list: vec![copying("a", String::new()), copying("b", String::new())], born: 0.0, on: None, go: false, shut: false };
+        m.key(Key::Enter);
+        assert!(!m.go);
+        m.key(Key::ArrowUp);
+        assert_eq!(m.on, Some(1));
+        m.key(Key::ArrowDown);
+        m.key(Key::Enter);
+        assert!(m.on == Some(0) && m.go);
     }
 }

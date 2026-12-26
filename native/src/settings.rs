@@ -387,6 +387,12 @@ impl Settings {
 
     pub fn page(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, r: Rect) {
         let look = kit.look;
+        if let Some(cwd) = kit.kept.guide.take() {
+            self.place = "instructions".into();
+            self.query.clear();
+            self.only_mine = false;
+            self.guide.of(cwd);
+        }
         let n = d.settings.as_object().map_or(0, Map::len);
         if self.of != n + 1 {
             self.of = n + 1;
@@ -1005,6 +1011,7 @@ impl Settings {
                 }
                 let mut c = ui.new_child(UiBuilder::new().id_salt(&key).max_rect(r.shrink(11.0)));
                 let res = ScrollArea::vertical().id_salt(&key).auto_shrink(false).show(&mut c, |ui| ui.add(TextEdit::multiline(&mut text).id(f).font(mono(12.9)).text_color(look.fg).frame(Frame::NONE).margin(Margin::ZERO).desired_width(r.width() - 22.0).desired_rows(2))).inner;
+                in_field(ui, kit, &res, false);
                 res.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &e.name));
                 if res.lost_focus() {
                     self.edits.remove(&key);

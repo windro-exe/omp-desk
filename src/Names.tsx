@@ -3,7 +3,7 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import { askText, see, setPanel } from './panel'
 import { download } from './save'
 import { command, pathIn, spotAt, spotIn, type Spot } from './spot'
-import { act, ask, copyPath, isDesktop, nameOf, newSession, setEditorText, state, toast, type View } from './store'
+import { act, ask, copyPath, isDesktop, nameOf, newSession, setEditorText, state, toast, wide, type View } from './store'
 import { copyText, mention, MenuAt, placeAt, type Choice } from './ui'
 
 type Found = { path: string; dir: boolean; opens: boolean }
@@ -12,6 +12,54 @@ type Hit = { v: View; spot: Spot; range: Range; key: string }
 export const plain = (p: string) => p.replace(/\\/g, '/').replace(/\/$/, '')
 /** A path from the project's folder on; whole when it lies elsewhere. */
 export const within = (cwd: string, path: string) => (plain(path).toLowerCase().startsWith(`${plain(cwd).toLowerCase()}/`) ? plain(path).slice(plain(cwd).length + 1) : undefined)
+/** What a right click, or a finger that stays, can do with a part of the page. The nearest part that has something to offer answers. */
+const offers = new WeakMap<Element, () => Choice[]>()
+export const offer = (el: Element, choices: () => Choice[]) => void offers.set(el, choices)
+const viewAt = (el: Element) => state.views[el.closest<HTMLElement>('[data-view]')?.dataset.view ?? ''] as View | undefined
+
+/** Puts words of the conversation before what you are about to write. */
+export const quote = (v: View, text: string): Choice => ({ label: 'Quote in message', icon: 'quote', run: () => setEditorText({ view: v.id, join: 'after', text: `${text.trim().split('\n').map(l => `> ${l}`.trimEnd()).join('\n')}\n\n` }) })
+export const copying = (label: string, text: string): Choice => ({ label, icon: 'copy', run: () => copy(text) })
+/** On a phone a finger that stays opens the menu, so selecting by letters starts there. */
+export const selecting = (el: Element): Choice => !wide() && {
+	label: 'Select text',
+	icon: 'text-select',
+	apart: true,
+	run: () => {
+		el.classList.add('selecting')
+		getSelection()?.selectAllChildren(el)
+		const end = (e: Event) => {
+			if (el.contains(e.target as Node)) return
+			el.classList.remove('selecting')
+			document.removeEventListener('pointerdown', end, true)
+		}
+		document.addEventListener('pointerdown', end, true)
+	},
+}
+/** The words of a reply as they are read, without the bars of its code. */
+export function wordsOf(el: Element) {
+	const box = document.createElement('div')
+	box.style.cssText = 'position:fixed;left:-9999px;width:800px'
+	for (const md of el.querySelectorAll(':scope > .md')) box.append(md.cloneNode(true))
+	box.querySelectorAll('figcaption').forEach(c => c.remove())
+	document.body.append(box)
+	const text = box.innerText.trim()
+	box.remove()
+	return text
+}
+function offered(at: Element): Choice[] {
+	const v = viewAt(at)
+	for (let el: Element | null = at; el; el = el.parentElement) {
+		if (v && el.matches('figure.code')) {
+			const text = el.querySelector('code')!.textContent!
+			const line = isDesktop && el.querySelector('[data-run]') && command(text)
+			return [copying('Copy code', text), !!line && { label: 'Run in terminal…', icon: 'terminal', run: () => run(v, line) }, quote(v, text), selecting(el.querySelector('pre')!)]
+		}
+		const list = offers.get(el)?.().filter(c => !!c)
+		if (list?.length) return list
+	}
+	return []
+}
 export const refer = (v: View, path: string) => setEditorText({ view: v.id, join: 'after', text: mention(within(v.cwd, path) ?? path) })
 
 type Known = { at: number; found: Promise<Found | null>; now?: Found | null }
@@ -124,6 +172,7 @@ export function Names() {
 		setMenu({ at: r ? placeAt(x, r.top, x, r.bottom) : placeAt(x, y), label: h.spot.kind === 'path' ? nameOf(f!.path) : h.spot.kind === 'site' ? h.spot.url : h.spot.command, choices: choices(h, f) })
 	}
 	const click = (e: MouseEvent) => {
+		if (held) return ((held = false), e.preventDefault(), e.stopPropagation())
 		const el = e.target
 		if (!(el instanceof Element) || e.button || !getSelection()?.isCollapsed) return
 		const v = state.views[el.closest<HTMLElement>('[data-view]')?.dataset.view ?? '']
@@ -145,14 +194,37 @@ export function Names() {
 		e.stopPropagation()
 		straight ? reveal(look(h).now!.path) : show(h, e.clientX, e.clientY)
 	}
-	const context = (e: MouseEvent) => {
-		if (!(e.target instanceof Element) || !getSelection()?.isCollapsed) return
-		const h = under(e.target, e.clientX, e.clientY)
-		if (!h || (h.spot.kind === 'path' && !look(h).now && !e.target.closest('button'))) return
-		e.preventDefault()
-		const r = h.range.getBoundingClientRect()
+	/** Whether there is a menu for this place. A name that leads nowhere leaves it to what the name stands in. */
+	const press = (el: Element, x: number, y: number) => {
+		if (!getSelection()?.isCollapsed || el.closest('textarea, input, .selecting, .menu')) return false
+		const h = under(el, x, y)
+		const own = offered(el)
+		if (!h && !own.length) return false
+		const r = (h?.range ?? el).getBoundingClientRect()
 		// From the keyboard there is no pointer to open it at.
-		show(h, e.clientX || r.left, e.clientY || r.bottom)
+		const [a, b] = [x || r.left, y || r.bottom]
+		const rest = () => void (own.length && setMenu({ at: placeAt(a, b), label: 'Actions', choices: own }))
+		if (h) real(h).then(yes => (yes ? show(h, a, b) : rest()))
+		else rest()
+		return true
+	}
+	/** A finger that stays where it is. What its end would press is not meant. */
+	let finger: { x: number; y: number; timer: number } | undefined
+	let held = false
+	const lift = () => (clearTimeout(finger?.timer), (finger = undefined))
+	const down = (e: PointerEvent) => {
+		lift()
+		held = false
+		if (e.pointerType === 'mouse' || !e.isPrimary || !(e.target instanceof Element)) return
+		const el = e.target
+		const [x, y] = [e.clientX, e.clientY]
+		finger = { x, y, timer: window.setTimeout(() => (held = press(el, x, y)), 450) }
+	}
+	const drift = (e: PointerEvent) => finger && Math.hypot(e.clientX - finger.x, e.clientY - finger.y) > 10 && lift()
+	const context = (e: MouseEvent) => {
+		if (!(e.target instanceof Element) || (!held && !press(e.target, e.clientX, e.clientY))) return
+		if (finger) (lift(), (held = true))
+		e.preventDefault()
 	}
 	const key = (e: KeyboardEvent) => {
 		const el = e.target
@@ -162,7 +234,7 @@ export function Names() {
 		const r = el.getBoundingClientRect()
 		real(h).then(yes => void (yes ? show(h, r.left, r.bottom + 4) : toast('This is not on the computer', 'info')))
 	}
-	const all = [['pointermove', move], ['click', click], ['contextmenu', context], ['keydown', key], ['scroll', leave]] as [string, EventListener][]
+	const all = [['pointermove', move], ['click', click], ['contextmenu', context], ['keydown', key], ['scroll', leave], ['pointerdown', down], ['pointermove', drift], ['pointerup', lift], ['pointercancel', lift]] as [string, EventListener][]
 	for (const [name, f] of all) document.addEventListener(name, f, true)
 	onCleanup(() => all.forEach(([name, f]) => document.removeEventListener(name, f, true)))
 	return <Show when={menu()} keyed>{m => <MenuAt label={m.label} at={m.at} choices={m.choices} onClose={() => setMenu()} />}</Show>

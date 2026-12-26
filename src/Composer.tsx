@@ -223,7 +223,7 @@ export function Composer(p: { v: View }) {
 		area.style.height = 'auto'
 		area.style.height = `${Math.min(area.scrollHeight, innerHeight * 0.45)}px`
 	}
-	createEffect(on(editorText, e => e?.view === id && (write(e.join === 'after' ? text() + (/\S$/.test(text()) ? ' ' : '') + e.text : e.join ? e.text + text() : e.text), area.focus(), setEditorText())))
+	createEffect(on(editorText, e => e?.view === id && (write(e.join === 'after' ? text() + (/\S$/.test(text()) ? (e.text[0] === '>' ? '\n\n' : ' ') : '') + e.text : e.join ? e.text + text() : e.text), area.focus(), setEditorText())))
 	// The key changes from the folder to the file once omp names one, and the draft moves with it.
 	createEffect(on([text, draftKey], ([t, key], was) => setPref('drafts', { ...(was && was[1] !== key && { [was[1]]: undefined }), [key]: t || undefined } as Prefs['drafts']), { defer: true }))
 	queueMicrotask(() => {

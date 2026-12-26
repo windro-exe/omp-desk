@@ -140,8 +140,10 @@ impl App {
         dress(&cc.egui_ctx, &look);
         fonts::set(&cc.egui_ctx, &prefs.sans, &prefs.mono);
         let start = start::Start::new([look.fg, look.accent, look.peak].map(rgb));
+        let picked: std::sync::Arc<std::sync::Mutex<String>> = std::sync::Arc::default();
+        cc.egui_ctx.add_plugin(Picks(picked.clone()));
         Self {
-            hand, app, kept: Kept { panel: Some(prefs.drawer.as_str()).filter(|p| !p.is_empty()).map(plugs::known), ..Kept::default() }, settings: Default::default(), themes: Default::default(), sheets: Default::default(), plugs: Default::default(), bench: Default::default(), map: Default::default(), letters: (prefs.sans.clone(), prefs.mono.clone()), of: (prefs.theme.clone(), prefs.accent.clone(), 0), look, start, bag: Default::default(), side: Default::default(), talk: Default::default(),
+            hand, app, kept: Kept { picked, panel: Some(prefs.drawer.as_str()).filter(|p| !p.is_empty()).map(plugs::known), ..Kept::default() }, settings: Default::default(), themes: Default::default(), sheets: Default::default(), plugs: Default::default(), bench: Default::default(), map: Default::default(), letters: (prefs.sans.clone(), prefs.mono.clone()), of: (prefs.theme.clone(), prefs.accent.clone(), 0), look, start, bag: Default::default(), side: Default::default(), talk: Default::default(),
             split: None, other: Default::default(), cross: Default::default(), ended: Default::default(), wide: 0.0, providers: false, page: "", home: true, saved: prefs, changed: None,
             #[cfg(debug_assertions)]
             drive: drive::Drive::new(),
@@ -270,7 +272,7 @@ fn dress(ctx: &Context, look: &theme::Look) {
         v.override_text_color = Some(look.fg);
         v.weak_text_color = Some(look.ink3);
         v.selection.bg_fill = look.accent.gamma_multiply(0.45);
-        v.selection.stroke = Stroke::NONE;
+        v.selection.stroke = Stroke::new(1.0, look.fg);
         v.text_cursor.stroke = Stroke::new(1.5, look.fg);
         v.window_fill = look.lift2;
         v.window_stroke = Stroke::NONE;
@@ -302,11 +304,12 @@ impl eframe::App for App {
         }
     }
 
-    #[cfg(debug_assertions)]
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
+        #[cfg(debug_assertions)]
         if let Some(d) = &mut self.drive {
             d.feed(ctx, raw, &self.hand);
         }
+        aside(raw, &mut self.kept, self.page == "map");
     }
     /// Runs even while the window is hidden or minimised.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
@@ -591,7 +594,7 @@ fn beside(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, bench: &mut bench::Ben
 impl Talk {
     fn show(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, area: Rect, front: bool, split: bool) {
         let look = kit.look;
-        let w = match d.prefs.width.as_str() { "narrow" => 640.0, "wide" => 980.0, "full" => f32::INFINITY, _ => 760.0 }.min(area.width()) - 48.0;
+        let w = match d.prefs.width.as_str() { "narrow" => 640.0, "wide" => 980.0, "full" => f32::INFINITY, _ => 816.0 }.min(area.width()) - 48.0;
         let x = area.center().x - w / 2.0;
         // The room beside the column, for notes and the stage of the workers.
         let room = area.max.x - (x + w) - 24.0;
@@ -628,12 +631,24 @@ impl Talk {
                 chat::transcript(ui, kit, d, v, &mut self.scroll, talk, x, column, room);
                 let tall = chat::stage(ui, kit, v, &mut self.stage, r);
                 kit.kept.tall.insert("stage beside".into(), (0, tall));
-                return;
+            } else {
+                chat::transcript(ui, kit, d, v, &mut self.scroll, talk, x, w, room);
             }
-            chat::transcript(ui, kit, d, v, &mut self.scroll, talk, x, w, room);
             if self.scroll.back.is_some() {
                 self.looking_back(ui, kit, v, x, w, top);
             }
+        }
+        if let Some(at) = kit.asked(ui, talk) {
+            let mut list = vec![choice("plus", "New session", |_, _, k| k.act = Some("home")).hint(settings::key_text(&d.prefs, "home"))];
+            if !blank && !self.scroll.end {
+                let id = v.id.clone();
+                list.push(choice("arrow-down", "Jump to the latest message", move |_, _, k| k.end = Some(id)));
+            }
+            for (i, (name, label)) in [("narrow", "Narrow chat"), ("medium", "Medium chat"), ("wide", "Wide chat"), ("full", "Full width chat")].into_iter().enumerate() {
+                let c = choice(if d.prefs.width == name { "check" } else { "" }, label, move |_, d, _| d.prefs.width = name.into());
+                list.push(if i == 0 { c.apart() } else { c });
+            }
+            kit.talk_menu(ui, at, &v.id, list);
         }
     }
     fn head(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, area: Rect, split: bool) {
@@ -689,11 +704,11 @@ impl Talk {
                 choice("x", if v.tab.is_some() { "Close and stop omp" } else { "Close" }, move |h, _, _| {
                     let me = h.clone();
                     h.run(async move { me.close_view(&id).await });
-                }),
+                }).apart(),
             ]);
             if let Some(s) = d.sessions.iter().find(|s| v.path.as_ref() == Some(&s.path)) {
                 let gone = (s.path.clone(), title.lines().next().unwrap_or_default().to_string());
-                list.push(choice("trash-2", "Delete", move |_, _, k| k.doomed = Some(gone)));
+                list.push(Choice { bad: true, ..choice("trash-2", "Delete", move |_, _, k| k.doomed = Some(gone)) });
             }
             kit.menu(menu.rect.left_bottom() + vec2(0.0, 4.0), list);
         }

@@ -4,11 +4,13 @@ import { plain, toBlocks, type Block, type ToolRun } from './convo'
 import { highlight, languageOf, Markdown } from './Markdown'
 import { Island } from './line'
 import { animate } from './motion'
+import { copying, offer } from './Names'
 import { setPanel } from './panel'
 import { Dots, Station } from './parts'
 import { prefs } from './prefs'
 import { ShellCard } from './shell'
-import { ask } from './store'
+import { saveImage } from './save'
+import { act, ask, toast } from './store'
 import { duration, Icon, Long, strip } from './ui'
 import { wake } from './world'
 
@@ -293,13 +295,27 @@ function Body(p: { call: Call; run?: ToolRun; agents?: any[] }) {
 	)
 }
 
+/** The clipboard of a browser takes no other kind than PNG. */
+async function copyImage(src: string) {
+	const img = Object.assign(new Image(), { src })
+	await img.decode()
+	const c = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight })
+	c.getContext('2d')!.drawImage(img, 0, 0)
+	const png = await new Promise<Blob>((yes, no) => c.toBlob(b => (b ? yes(b) : no(new Error('This image could not be read')))))
+	if (!navigator.clipboard?.write) throw new Error('Images cannot be copied here. Save it instead.')
+	await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+}
+
 export function Picture(p: { data: string; mime: string }) {
 	const [src, setSrc] = createSignal(p.data?.startsWith('blob:') ? '' : `data:${p.mime};base64,${p.data}`)
 	const [zoom, setZoom] = createSignal(false)
 	if (!src() && p.data) ask('blob', { ref: p.data }).then(d => setSrc(`data:${p.mime};base64,${d}`), () => {})
 	return (
 		<Show when={src()} fallback={<p class="empty">Image not available</p>}>
-			<button type="button" class="picture" classList={{ zoom: zoom() }} aria-label={zoom() ? 'Shrink image' : 'Enlarge image'} onClick={() => setZoom(!zoom())}>
+			<button type="button" class="picture" classList={{ zoom: zoom() }} aria-label={zoom() ? 'Shrink image' : 'Enlarge image'} ref={el => offer(el, () => [
+				{ label: 'Copy image', icon: 'copy', run: () => act(copyImage(src()).then(() => toast('Copied', 'info'))) },
+				{ label: 'Save image', icon: 'download', run: () => act(saveImage(src())) },
+			])} onClick={() => setZoom(!zoom())}>
 				<img src={src()} alt="Attached" loading="lazy" />
 			</button>
 		</Show>
@@ -321,11 +337,12 @@ export function ToolCard(p: { call: Call; run?: ToolRun; live: boolean; agents?:
 	const ms = () => p.run?.result?.details?.wallTimeMs ?? (p.run?.ended && p.run.started ? p.run.ended - p.run.started : 0)
 	const enter = (el: Element) => p.live && queueMicrotask(() => el.isConnected && animate(el, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], 480))
 	const toggle = () => (setTouched(!open()), wake(700))
+	const out = () => strip(plain(p.run?.result?.content)).trim()
 	return (
 		<Show when={p.call.name !== 'bash'} fallback={
 			<ShellCard ref={enter} command={summary(p.call)} text={plain(p.run?.result?.content)} state={p.run?.result?.details?.async?.jobId ? 'behind' : state()} code={p.run?.result?.details?.exitCode} ms={ms()} open={open()} onOpen={toggle} />
 		}>
-		<section class={['tool', state(), failed() && 'failed', open() && 'open', going() && 'live'].filter(Boolean).join(' ')} ref={enter}>
+		<section class={['tool', state(), failed() && 'failed', open() && 'open', going() && 'live'].filter(Boolean).join(' ')} ref={el => (enter(el), offer(el, () => [!!out() && copying('Copy output', out()), { label: open() ? 'Hide details' : 'Show details', icon: open() ? 'chevron-up' : 'chevron-down', run: toggle }]))}>
 			<Station live={going()} />
 			<button type="button" class="tool-head" aria-expanded={open()} onClick={toggle}>
 				<b>{title(p.call.name, going())}</b>

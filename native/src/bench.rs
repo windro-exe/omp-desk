@@ -201,9 +201,9 @@ fn row(ui: &mut Ui, kit: &mut Kit, w: f32, path: &str, icon: &str, name: &str, m
     if !more.is_empty() && x < r.max.x - 20.0 {
         cut(ui.painter(), pos2(x, r.center().y), more, sans(12.25), look.ink3, r.max.x - x);
     }
-    if hit.secondary_clicked() {
+    if let Some(at) = kit.asked(ui, r) {
         let list = offers(place, crate::spot::Spot::Path { name: path.into(), line: None });
-        kit.menu(hit.interact_pointer_pos().unwrap_or(r.left_bottom()), list);
+        kit.menu(at, list);
     }
     hit.clicked()
 }
@@ -524,9 +524,9 @@ impl Bench {
             }
             if hit.clicked() {
                 kit.turn(&key, !open);
-            } else if hit.secondary_clicked() {
+            } else if let Some(at) = kit.asked(ui, hit.rect) {
                 let list = offers(place, crate::spot::Spot::Path { name: f.path.clone(), line: None });
-                kit.menu(hit.interact_pointer_pos().unwrap_or(r.left_bottom()), list);
+                kit.menu(at, list);
             }
             if open {
                 ui.add_space(4.0);
@@ -777,7 +777,8 @@ impl Bench {
                 }
                 art::icon(ui.painter(), "ellipsis", b, 14.0, look.ink2);
             }
-            if dots.clicked() || hit.secondary_clicked() {
+            let asked = kit.asked(ui, hit.rect);
+            if dots.clicked() || asked.is_some() {
                 let go = |sum: bool| {
                     let (view, id) = (v.id.clone(), id.clone());
                     move |h: &Hand, _: &mut Desk, k: &mut Kept| {
@@ -797,7 +798,7 @@ impl Bench {
                     }
                 };
                 let (a, b, c, e) = (v.id.clone(), id.clone(), v.id.clone(), id.clone());
-                kit.menu(dots.rect.left_bottom() + vec2(-160.0, 4.0), vec![
+                kit.menu(asked.unwrap_or(dots.rect.left_bottom() + vec2(-160.0, 4.0)), vec![
                     choice("undo-2", "Go back to here", go(false)),
                     choice("archive", "Go back, summarise what I leave", go(true)),
                     choice("git-fork", "Fork the session here", move |h, _, _| {

@@ -31,8 +31,25 @@ fn key_of(data: &str) -> String {
     data.hash(&mut h);
     format!("{:x}", h.finish())
 }
+async fn bytes(h: &crate::desk::Hand, data: String) -> Option<Vec<u8>> {
+    let text = if data.starts_with("blob:") { h.ask("blob", json!({ "ref": data })).await.ok()?.as_str()?.to_string() } else { data };
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+/// Under the first name that is free: nothing there is written over.
+fn save(dir: &str, raw: &[u8], mime: &str) -> std::io::Result<String> {
+    let kind = mime.strip_prefix("image/").filter(|k| k.chars().all(char::is_alphanumeric)).unwrap_or("png");
+    for n in 1.. {
+        let path = std::path::Path::new(dir).join(if n == 1 { format!("omp image.{kind}") } else { format!("omp image {n}.{kind}") });
+        match std::fs::File::create_new(&path) {
+            Ok(mut f) => return std::io::Write::write_all(&mut f, raw).map(|()| path.display().to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
+}
 /// A picture from a message: small until pressed. It is read in the background, once.
-pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, _mime: &str, left: f32, width: f32) {
+pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, mime: &str, left: f32, width: f32) {
     let key = key_of(data);
     let pics = kit.kept.pics.clone();
     let mut all = pics.lock().unwrap();
@@ -41,9 +58,9 @@ pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, _mime: &str, left: f32, w
         let (h, ctx, data, pics, key) = (kit.hand.clone(), ui.ctx().clone(), data.to_string(), pics.clone(), key.clone());
         kit.hand.run(async move {
             let read = async {
-                let text = if data.starts_with("blob:") { h.ask("blob", json!({ "ref": data })).await.ok()?.as_str()?.to_string() } else { data };
+                let raw = bytes(&h, data).await?;
                 tokio::task::spawn_blocking(move || {
-                    let img = image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(text).ok()?).ok()?;
+                    let img = image::load_from_memory(&raw).ok()?;
                     // No screen shows more of it than this.
                     let img = if img.width().max(img.height()) > 2400 { img.thumbnail(2400, 2400) } else { img }.to_rgba8();
                     Some(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img))
@@ -68,6 +85,34 @@ pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, _mime: &str, left: f32, w
             ui.painter().add(epaint::RectShape::filled(r, 14.0, Color32::WHITE).with_texture(t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
             if res.clicked() {
                 kit.turn(&full, !big);
+            }
+            if let Some(at) = kit.asked(ui, r) {
+                let (ctx, one, two) = (ui.ctx().clone(), data.to_string(), data.to_string());
+                let mime = mime.to_string();
+                kit.menu(at, vec![
+                    choice("copy", "Copy image", move |h, _, _| {
+                        let me = h.clone();
+                        h.run(async move {
+                            let raw = bytes(&me, one).await.ok_or("This image could not be read")?;
+                            let img = tokio::task::spawn_blocking(move || image::load_from_memory(&raw).map(|i| i.to_rgba8())).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+                            ctx.copy_image(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img));
+                            ctx.request_repaint();
+                            me.with(|d| d.toast("Copied", Level::Info));
+                            Ok(())
+                        });
+                    }),
+                    choice("download", "Save to Downloads", move |h, _, _| {
+                        let me = h.clone();
+                        h.run(async move {
+                            let raw = bytes(&me, two).await.ok_or("This image could not be read")?;
+                            let places = crate::open::places();
+                            let dir = places.as_array().into_iter().flatten().find(|p| p["name"] == "Downloads").and_then(|p| p["path"].as_str()).ok_or("There is no Downloads folder")?;
+                            let path = save(dir, &raw, &mime).map_err(|e| format!("The image could not be saved: {e}"))?;
+                            me.with(|d| d.toast("Saved to Downloads", Level::Info));
+                            me.ask("reveal", json!({ "path": path })).await
+                        });
+                    }),
+                ]);
             }
         }
         p => {
@@ -350,7 +395,7 @@ fn user(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item, blocks: &[B
     ui.add_space(if i == 0 { 8.0 } else { 28.0 * room });
     let most = (t.w * 0.86).min(543.0) - 32.0;
     let jobs: Vec<(Option<text::LayoutJob>, Option<(&str, &str)>)> = blocks.iter().filter_map(|b| match b {
-        Block::Text(x) => Some((Some(said(kit, x.trim(), 15.4, most)), None)),
+        Block::Text(x) => Some((Some(said(kit, x.trim(), 14.0, most)), None)),
         Block::Image { data, mime } => Some((None, Some((data.as_str(), mime.as_str())))),
         _ => None,
     }).collect();
@@ -382,14 +427,23 @@ fn user(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item, blocks: &[B
     ui.add_space(12.0);
     let r = Rect::from_min_max(pos2(top.x + left - 16.0, top.y), pos2(top.x + t.w, ui.cursor().min.y));
     ui.painter().set(under, epaint::RectShape::filled(r, CornerRadius { nw: 20, ne: 20, sw: 20, se: 6 }, look.lift));
+    let acts = || {
+        let (id, key) = (t.v.id.clone(), item.key.clone());
+        let go = |kind: &'static str| { let (id, key) = (id.clone(), key.clone()); move |h: &crate::desk::Hand, _: &mut Desk, _: &mut Kept| back(h, id, key, kind, None) };
+        vec![choice("undo-2", "Edit from here", go("branch")).hint("new branch"), choice("git-fork", "Fork the session here", go("fork"))]
+    };
+    if let Some(at) = kit.asked(ui, r) {
+        let mut list = acts();
+        list[0].apart = true;
+        list.insert(0, copying("Copy", text_of(blocks)));
+        kit.talk_menu(ui, at, &t.v.id, list);
+    }
     let over = ui.rect_contains_pointer(r.with_min_x(r.min.x - 80.0)) || kit.kept.menu.is_some() && kit.is_open(&format!("menu {}", item.key), false);
     if over {
         let y = r.max.y - 19.0;
         let more = button(ui, kit, pos2(r.min.x - 21.0, y), 30.0, "ellipsis", "Message actions");
         if more.clicked() {
-            let (id, key) = (t.v.id.clone(), item.key.clone());
-            let go = |kind: &'static str| { let (id, key) = (id.clone(), key.clone()); move |h: &crate::desk::Hand, _: &mut Desk, _: &mut Kept| back(h, id, key, kind, None) };
-            kit.menu(more.rect.left_bottom() + vec2(0.0, 4.0), vec![Choice { hint: "new branch".into(), ..choice("undo-2", "Edit from here", go("branch")) }, choice("git-fork", "Fork the session here", go("fork"))]);
+            kit.menu(more.rect.left_bottom() + vec2(0.0, 4.0), acts());
         }
         copy_button(ui, kit, pos2(r.min.x - 53.0, y), text_of(blocks), "Copy");
     }
@@ -437,7 +491,7 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
     let Kind::Assistant { blocks, live, model, usage, error, ms, .. } = &item.kind else { return };
     let look = kit.look;
     let top = ui.cursor().min;
-    let ink = Ink { text: look.fg, size: 15.4, line: 24.9, face: "" };
+    let ink = Ink { text: look.fg, size: 14.0, line: 21.0, face: "" };
     for (b, block) in blocks.iter().enumerate() {
         if is_step(Some(block), t.tools, t.thinking) {
             if let Some(list) = run_from(&t.v.convo.items, i, b, t.tools, t.thinking) {
@@ -448,7 +502,7 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
         match block {
             Block::Text(x) if !x.is_empty() => {
                 ui.add_space(10.0);
-                reply(ui, kit, x, 40.0, (t.w - 40.0).min(692.0), ink, t.place);
+                reply(ui, kit, x, 40.0, t.w - 40.0, ink, t.place);
                 if *live && b + 1 == blocks.len() {
                     // Where the next word will stand.
                     let at = pos2(top.x + 44.0, ui.cursor().min.y + 8.0);
@@ -467,6 +521,9 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
         note(ui, kit, Level::Error, "", e, t);
     }
     let text = text_of(blocks);
+    if !text.trim().is_empty() && let Some(at) = kit.asked(ui, Rect::from_min_max(top, pos2(top.x + t.w, ui.cursor().min.y + if *live { 0.0 } else { 30.0 }))) {
+        kit.talk_menu(ui, at, &t.v.id, vec![copying("Copy reply", crate::md::plain(&text)), copying("Copy as Markdown", text.clone()), quoting(&t.v.id, text.clone())]);
+    }
     if !live && !text.is_empty() && !blocks.iter().any(|b| matches!(b, Block::Tool { .. })) {
         let (_, r) = ui.allocate_space(vec2(t.w, 30.0));
         // The last reply shows its foot; the others when pointed at.
@@ -649,6 +706,9 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
     if v.sending.len() > s.sent {
         (s.stuck, s.back) = (true, None);
     }
+    if kit.kept.end.take_if(|id| *id == v.id).is_some() {
+        (s.stuck, s.end) = (true, true);
+    }
     s.sent = v.sending.len();
     let users: Vec<usize> = items.iter().enumerate().filter(|i| matches!(i.1.kind, Kind::User(_))).map(|i| i.0).collect();
     let cut_at = s.back.and_then(|b| users.get(b + 1)).copied();
@@ -767,7 +827,7 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
             }
             for text in &v.sending {
                 ui.add_space(if items.is_empty() { 8.0 } else { 28.0 * room });
-                let job = said(kit, text.trim(), 15.4, (w * 0.86).min(543.0) - 32.0);
+                let job = said(kit, text.trim(), 14.0, (w * 0.86).min(543.0) - 32.0);
                 let g = ui.painter().layout_job(job);
                 let (_, r) = ui.allocate_space(vec2(w, g.size().y + 24.0));
                 let b = r.with_min_x(r.max.x - g.size().x - 32.0);
@@ -1106,5 +1166,16 @@ mod tests {
     fn magic_words_stand_alone() {
         let found = |t: &str| magic(t).len();
         assert_eq!((found("please ultrathink about chillax."), found("src/ultrathink"), found("ultrathink.ts"), found("ultrathinking"), found("ultrathink(")), (2, 0, 0, 0, 0));
+    }
+    #[test]
+    fn saving_a_picture_writes_over_nothing() {
+        let dir = std::env::temp_dir().join(format!("omp-desk-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.display().to_string();
+        let (one, two) = (super::save(&at, b"a", "image/jpeg").unwrap(), super::save(&at, b"b", "image/jpeg").unwrap());
+        assert!(one.ends_with("omp image.jpeg") && two.ends_with("omp image 2.jpeg"));
+        assert_eq!((std::fs::read(one).unwrap(), std::fs::read(two).unwrap()), (b"a".to_vec(), b"b".to_vec()));
+        assert!(super::save(&at, b"c", "image/../x").unwrap().ends_with("omp image.png"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

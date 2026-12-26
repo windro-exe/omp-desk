@@ -28,9 +28,15 @@ pub struct Guide {
     drafts: HashMap<String, Draft>,
     project: Arc<Mutex<Option<String>>>,
     busy: Arc<AtomicBool>,
+    /// Asked for from the project: its files stand first.
+    first: bool,
 }
 
 impl Guide {
+    pub fn of(&mut self, cwd: String) {
+        *self.project.lock().unwrap() = Some(cwd);
+        self.first = true;
+    }
     /// `at` is where the settings are: the list, or one file behind `instructions/`.
     pub fn page(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, at: &mut String, w: f32, tall: f32) {
         let look = kit.look;
@@ -49,8 +55,12 @@ impl Guide {
         if let Some(n) = at.strip_prefix("instructions/").and_then(|p| list.iter().find(|n| n["path"] == p)) {
             return self.edit(ui, kit, d, &cwd, n, w, tall);
         }
+        let mut list: Vec<&Value> = list.iter().collect();
+        if self.first {
+            list.sort_by_key(|n| n["group"] == "Everywhere" || n["group"] == "Your agents");
+        }
         let mut was = "";
-        for (i, n) in list.iter().enumerate() {
+        for (i, n) in list.into_iter().enumerate() {
             let s = |k: &str| n[k].as_str().unwrap_or_default();
             let group = s("group");
             if group != was {

@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX, ty
 import { Portal } from 'solid-js/web'
 
 const files = import.meta.glob<string>(
-	'../node_modules/lucide-static/icons/{trash-2,refresh-cw,arrow-right,scan-qr-code,pause,clock,mic-off,radio,video,crosshair,brush-cleaning,scale,git-commit-horizontal,bell,map,history,audio-lines,message-square,archive,arrow-down,arrow-up,at-sign,bot,brain,check,chevron-down,chevron-right,circle-alert,circle-dot,command,copy,corner-down-right,ellipsis,external-link,file,file-diff,file-pen,file-plus,file-search,files,folder,folder-open,folder-plus,folder-search,gauge,git-branch,git-fork,globe,hourglass,image,keyboard,key-round,layers,link,list-todo,list-tree,maximize-2,message-circle-question-mark,mic,minus,palette,panel-left,panel-right,paperclip,pencil,pin,pin-off,plug,plus,rotate-ccw,search,settings,shield-question-mark,square-slash,smartphone,sparkles,square,square-terminal,tag,target,terminal,triangle-alert,undo-2,wrench,x,zap,clipboard-list,turtle,user-round,wifi-off,repeat,eye,monitor,cpu,book-open,download,sliders-horizontal,hard-drive,puzzle,info,play,octagon-alert,lightbulb}.svg',
+	'../node_modules/lucide-static/icons/{trash-2,refresh-cw,arrow-right,scan-qr-code,pause,clock,mic-off,radio,video,crosshair,brush-cleaning,scale,git-commit-horizontal,bell,map,history,audio-lines,message-square,archive,arrow-down,arrow-up,at-sign,bot,brain,check,chevron-down,chevron-right,circle-alert,circle-dot,command,copy,corner-down-right,ellipsis,external-link,file,file-diff,file-pen,file-plus,file-search,quote,scissors,clipboard-paste,text-select,columns-2,files,folder,folder-open,folder-plus,folder-search,gauge,git-branch,git-fork,globe,hourglass,image,keyboard,key-round,layers,link,list-todo,list-tree,maximize-2,message-circle-question-mark,mic,minus,palette,panel-left,panel-right,paperclip,pencil,pin,pin-off,plug,plus,rotate-ccw,search,settings,shield-question-mark,square-slash,smartphone,sparkles,square,square-terminal,tag,target,terminal,triangle-alert,undo-2,wrench,x,zap,clipboard-list,turtle,user-round,wifi-off,repeat,eye,monitor,cpu,book-open,download,sliders-horizontal,hard-drive,puzzle,info,play,octagon-alert,lightbulb}.svg',
 	{ query: '?raw', import: 'default', eager: true },
 )
 const icons = Object.fromEntries(Object.entries(files).map(([p, svg]) => [p.split('/').pop()!.slice(0, -4), svg.replace(/^[\s\S]*?<svg[^>]*>/, '').replace('</svg>', '')]))
@@ -90,7 +90,7 @@ export function Dialog(p: ParentProps<{ label: string; onClose: () => void; clas
 	)
 }
 
-export type Choice = { label: string; hint?: string; icon?: string; checked?: boolean; danger?: boolean; run: () => void } | false | undefined
+export type Choice = { label: string; hint?: string; icon?: string; checked?: boolean; danger?: boolean; /** A line stands above it: another kind of thing begins. */ apart?: boolean; run: () => void } | false | undefined
 
 /** Where a menu opens from a point: towards the middle of the window. */
 export const placeAt = (left: number, top: number, right = left, bottom = top) => {
@@ -122,7 +122,7 @@ export function MenuAt(p: { label: string; at: JSX.CSSProperties; choices: Choic
 			<div ref={list} class="menu" role="menu" aria-label={p.label} onKeyDown={keys} style={p.at}>
 				<For each={p.choices.filter(c => !!c)}>
 					{c => (
-						<button type="button" role={c.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={c.checked} classList={{ danger: c.danger }} onClick={() => (close(), c.run())}>
+						<button type="button" role={c.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={c.checked} classList={{ danger: c.danger, apart: c.apart }} onClick={() => (close(), c.run())}>
 							<Show when={c.icon}>
 								<Icon name={c.icon!} size={15} />
 							</Show>

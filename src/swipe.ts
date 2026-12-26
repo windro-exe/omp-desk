@@ -35,7 +35,7 @@ export function sheetPull() {
 		const [dx, dy] = [e.clientX - from.x, e.clientY - from.y]
 		if (!from.on) {
 			if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return
-			if (Math.abs(dy) > Math.abs(dx) || dx > 0 === !!from.k || getSelection()?.type === 'Range') return void (from = undefined)
+			if (Math.abs(dy) > Math.abs(dx) || dx > 0 === !!from.k || getSelection()?.type === 'Range' || document.querySelector('.menu')) return void (from = undefined)
 			Object.assign(from, { on: true, x: from.x + Math.sign(dx) * 10 })
 			setSheet(true)
 		}

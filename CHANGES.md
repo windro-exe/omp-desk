@@ -2,6 +2,19 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.5.0 (26 December 2026)
+
+- On the computer the chat is a little wider and its text a little smaller, and replies now fill the width you choose.
+- Words in a table stay in one piece when the window is narrow.
+- Right click works everywhere: selected text, replies, your own messages, code, commands and steps, images, text fields, sessions, and the empty part of a chat. The arrow keys, Enter and Escape work in these menus.
+- Right click on a project: a new session there, its instructions, its folder, a terminal, its path.
+- Phone: hold a finger on a message, code, command, image, session or project for the same menu. "Select text" in it lets you select by letters.
+- Quote a reply, or only the selected words, in your next message.
+- Images can be copied and saved, and on the computer pasted into a message.
+- Fixed on the computer: copy and paste now work with other programs. Before, they only worked inside the app.
+- Fixed on the computer: selected text could not be read.
+- Fixed on the phone: words in tables are no longer broken in the middle.
+
 ## 0.4.0 (26 December 2026)
 
 - Settings, Instructions: read and change AGENTS.md, APPEND_SYSTEM.md, RULES.md and the other files omp takes its instructions from, your own and those of a project.

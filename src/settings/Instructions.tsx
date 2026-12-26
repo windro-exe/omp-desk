@@ -1,6 +1,6 @@
 // The Markdown files omp takes its instructions from, and those of a project, to read and change.
 import { createEffect, createResource, createSignal, For, on, Show } from 'solid-js'
-import { place, setPlace } from '../panel'
+import { place, setOverlay, setPlace } from '../panel'
 import { act, ask, nameOf, recentFolders, short, state, toast, view } from '../store'
 import { Icon, Long, Menu } from '../ui'
 
@@ -10,13 +10,17 @@ type Draft = { text: string; at: number | null }
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({})
 const keep = (path: string, d?: Draft) => setDrafts(({ [path]: _, ...rest }) => (d ? { ...rest, [path]: d } : rest))
 const [chosen, setChosen] = createSignal<string>()
+/** Asked for from the project: its files stand first. */
+const [first, setFirst] = createSignal(false)
+export const instruct = (cwd: string) => (setChosen(cwd), setFirst(true), setPlace('instructions'), setOverlay('settings'))
 const project = () => (c => (c === state.home ? '' : c))(chosen() ?? view()?.cwd ?? recentFolders().find(f => f !== state.home) ?? '')
 
 export function Instructions() {
 	const [notes, { refetch }] = createResource(project, cwd => ask<Note[]>('notes', { cwd }), { initialValue: [] })
 	const all = () => (notes.error ? [] : (notes.latest ?? []))
 	const open = () => place().slice('instructions/'.length)
-	const groups = () => [...new Set(all().map(n => n.group))]
+	const late = (g: string) => +(first() && /^(Everywhere|Your agents)$/.test(g))
+	const groups = () => [...new Set(all().map(n => n.group))].sort((a, b) => late(a) - late(b))
 	createEffect(on(open, o => o || refetch(), { defer: true }))
 	return (
 		<Show when={open() ? all().find(n => n.path === open()) : undefined} keyed fallback={

@@ -598,7 +598,7 @@ article:hover > .actions, .actions:focus-within, .aside .actions, [data-row]:las
 .user > .actions { position: absolute; right: 100%; bottom: 4px; padding-right: 4px; }
 .assistant > .actions { padding-left: 34px; }
 /* Work reads as one path of dots; what omp says stands beside it. */
-.assistant > .md { max-width: 74ch; padding: 10px 0 6px 40px; font-size: 1.1rem; line-height: 1.62; }
+.assistant > .md { padding: 10px 0 6px 40px; font-size: 1.1rem; line-height: 1.62; }
 .assistant.live > .md:last-child > .md-block:last-child > :last-child::after { content: ''; display: inline-block; width: .5em; height: .5em; margin-left: .3em; border-radius: 1em; background: var(--accent); }
 .tool { position: relative; padding-left: 40px; min-width: 0; }
 .tool::before { content: ''; position: absolute; left: 13px; top: 0; bottom: 0; width: 1px; background: var(--hair); }
@@ -756,7 +756,7 @@ details.fold { padding-left: 6px; }
 .md blockquote { margin: 0; padding-left: 1em; border-left: 2px solid var(--mdQuoteBorder); color: var(--mdQuote); }
 .md hr { border: 0; border-top: 1px solid var(--hair); margin: 1.2em 0; }
 .md table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.929rem; }
-.md :is(th, td) { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--hair); text-align: left; vertical-align: top; }
+.md :is(th, td) { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--hair); text-align: left; vertical-align: top; overflow-wrap: break-word; }
 .md th { font-weight: 560; color: var(--ink2); }
 .code { overflow: hidden; }
 .code figcaption { display: flex; justify-content: space-between; min-height: 28px; align-items: center; color: var(--ink3); font: 430 .875rem var(--mono); }
@@ -1336,7 +1336,11 @@ details.fold { padding-left: 6px; }
 .menu .icon { color: var(--ink3); }
 .menu span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.menu .danger { color: var(--error); }
+.menu .danger, .menu .danger .icon { color: var(--error); }
+.menu .apart { position: relative; margin-top: 11px; }
+.menu .apart::before { content: ''; position: absolute; inset: -6px 12px auto; border-top: 1px solid var(--hair); }
+/* Holding a finger on a message opens its menu; "Select text" there gives the letters back to Android. */
+@media (pointer: coarse) { .transcript * { user-select: none; } .transcript .selecting * { user-select: text; } }
 dialog { width: min(600px, calc(100vw - 32px)); max-width: none; max-height: min(720px, calc(100dvh - 48px)); padding: 0; border: 0; border-radius: 20px; overflow: hidden; background: var(--lift); color: var(--fg); box-shadow: var(--shade); }
 dialog[open] { display: flex; animation: come .5s var(--spring); }
 @keyframes come { from { opacity: 0; transform: translateY(20px) scale(.97); } }

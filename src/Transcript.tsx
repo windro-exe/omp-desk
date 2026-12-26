@@ -4,10 +4,11 @@ import { Island, Swarm } from './line'
 import { Markdown } from './Markdown'
 import { Marks } from './Margin'
 import { Magic, Station, Thought } from './parts'
+import { copying, offer, quote, selecting, wordsOf } from './Names'
 import { moving, prefs } from './prefs'
 import { ShellCard } from './shell'
 import { Away, isStep, KIND, Notes, notesAt, runFrom, settle, Steps, type Note } from './sides'
-import { act, ask, busy, command, loadOlder, reload, setEditorText, toast, wide, type View } from './store'
+import { act, ask, busy, command, loadOlder, reload, set, setEditorText, toast, wide, type View } from './store'
 import { Picture, ToolCard } from './tools'
 import { compact, Copy, duration, Icon, Menu, money, strip } from './ui'
 
@@ -37,8 +38,12 @@ export async function goBack(v: View, item: Extract<Item, { k: 'user' }>, type: 
 const Said = (p: { text: string }) => <div class="plain"><Magic text={p.text} /></div>
 
 function UserMessage(p: { v: View; item: Extract<Item, { k: 'user' }> }) {
+	const acts = () => [
+		{ label: 'Edit from here', hint: 'new branch', icon: 'undo-2', apart: true, run: () => act(goBack(p.v, p.item, 'branch')) },
+		{ label: 'Fork the session here', icon: 'git-fork', run: () => act(goBack(p.v, p.item, 'fork')) },
+	]
 	return (
-		<article class="user">
+		<article class="user" ref={el => offer(el, () => [copying('Copy', textOf(p.item.blocks)), ...acts(), selecting(el.querySelector('.bubble')!)])}>
 			<div class="bubble">
 				<For each={p.item.blocks}>{b => (b.t === 'text' ? <Said text={b.text} /> : b.t === 'image' ? <Picture data={b.data} mime={b.mime} /> : null)}</For>
 			</div>
@@ -47,10 +52,7 @@ function UserMessage(p: { v: View; item: Extract<Item, { k: 'user' }> }) {
 				<Menu
 					label="Message actions"
 					class="icon-button"
-					choices={() => [
-						{ label: 'Edit from here', hint: 'new branch', icon: 'undo-2', run: () => act(goBack(p.v, p.item, 'branch')) },
-						{ label: 'Fork the session here', icon: 'git-fork', run: () => act(goBack(p.v, p.item, 'fork')) },
-					]}
+					choices={() => acts().map(c => ({ ...c, apart: false }))}
 				>
 					<Icon name="ellipsis" size={14} />
 				</Menu>
@@ -88,7 +90,7 @@ function AssistantMessage(p: { v: View; item: Extract<Item, { k: 'assistant' }>;
 	const bare = () => !p.item.error && p.item.blocks.length > 0 && p.item.blocks.every((b, i) => isStep(b) && !run(i))
 	return (
 		<Show when={!bare()}>
-		<article class="assistant" classList={{ live: p.item.live }}>
+		<article class="assistant" classList={{ live: p.item.live }} ref={el => offer(el, () => (text().trim() ? [copying('Copy reply', wordsOf(el)), copying('Copy as Markdown', text()), quote(p.v, text()), selecting(el)] : []))}>
 			<Index each={p.item.blocks}>
 				{(b, i) => (
 					<Switch>
@@ -279,7 +281,7 @@ export function Transcript(p: { v: View; cut?: number }) {
 	}
 	return (
 		<div class="transcript-wrap">
-			<div ref={box} class="transcript" onScroll={onScroll} tabindex="-1" role="log" aria-label="Conversation">
+			<div ref={el => (offer((box = el), () => [{ label: 'New session', icon: 'plus', run: () => set('current', '') }, !stuck() && { label: 'Jump to the latest message', icon: 'arrow-down', run: () => (setStuck(true), bottom(true)) }]))} class="transcript" onScroll={onScroll} tabindex="-1" role="log" aria-label="Conversation">
 				<div ref={inner} class="column">
 					<Show when={p.v.loading}>
 						<p class="empty">{p.v.items.length ? 'Loading earlier messages…' : 'Opening the session…'}</p>

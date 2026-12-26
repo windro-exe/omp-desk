@@ -27,6 +27,7 @@ pub fn write_in(ui: &mut Ui, kit: &mut Kit, id: Id, text: &mut String, hint: &st
     let look_hint = ui.visuals().weak_text_color();
     let out = edit.id(id).hint_text(RichText::new(hint).font(sans(size)).color(look_hint)).font(sans(size)).frame(Frame::NONE).margin(Margin::ZERO).desired_rows(1).desired_width(width)
         .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)).layouter(&mut set).show(ui);
+    in_field(ui, kit, &out.response.response, false);
     // Otherwise Escape would only leave the field, before anything here could hear it.
     let keep = EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
     ui.memory_mut(|m| m.set_focus_lock_filter(id, keep));
@@ -253,7 +254,7 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
 
     // the box, from its lower end up
     let inner = w - 24.0;
-    let set = crate::chat::said(kit, &text, 15.4, inner - 16.0);
+    let set = crate::chat::said(kit, &text, 14.0, inner - 16.0);
     let lines = ui.painter().layout_job(set).size().y.clamp(23.1, ctx.content_rect().height() * 0.45);
     let extras = if v.images.is_empty() && v.extras.is_empty() { 0.0 } else { 44.0 };
     let well_key = s.tab.map(|t| format!("well {t}"));
@@ -290,7 +291,13 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
     let mut c = ui.new_child(UiBuilder::new().id_salt("entry").max_rect(area));
     c.set_clip_rect(area.expand2(vec2(4.0, 2.0)));
     let hint = if !v.asks.is_empty() { "Answer above, or say it here" } else if running { "Add something, or press Esc to stop" } else if v.vibe() { "Give a direction" } else if on(v, "planModeEnabled") { "What should be planned?" } else { "What next?" };
-    let out = ScrollArea::vertical().id_salt("entry").max_height(lines).show(&mut c, |ui| write_in(ui, kit, id, &mut text, hint, 15.4, inner - 16.0, true)).inner;
+    let out = ScrollArea::vertical().id_salt("entry").max_height(lines).show(&mut c, |ui| write_in(ui, kit, id, &mut text, hint, 14.0, inner - 16.0, true)).inner;
+    if out.response.response.has_focus() && let Some(pic) = ctx.input(|i| i.events.iter().find_map(|e| if let Event::PasteImage(p) = e { Some(p.clone()) } else { None })) {
+        let (h, view) = (kit.hand.clone(), v.id.clone());
+        kit.later(move |_, _, _| crate::attach::pasted(&h, pic, move |d, i| if let Some(v) = d.view_mut(&view) { v.images.push(i) }));
+    }
+    // All of the box is its field, not only the lines that are written.
+    in_field(ui, kit, &out.response.response.clone().with_new_rect(r), false);
     if let Some(n) = caret {
         let mut st = text_edit::TextEditState::load(&ctx, id).unwrap_or_default();
         st.cursor.set_char_range(Some(text::CCursorRange::one(text::CCursor::new(n))));
@@ -318,7 +325,7 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
     let ghost = s.ghost.lock().unwrap().clone();
     if ghost.0 == text && !ghost.1.is_empty() && s.hints.is_empty() {
         let end = out.galley.pos_from_cursor(text::CCursor::new(at));
-        ui.painter().with_clip_rect(area).text(out.galley_pos + end.min.to_vec2(), Align2::LEFT_TOP, &ghost.1, sans(15.4), look.ink3);
+        ui.painter().with_clip_rect(area).text(out.galley_pos + end.min.to_vec2(), Align2::LEFT_TOP, &ghost.1, sans(14.0), look.ink3);
     }
 
     if s.vim.as_ref().is_some_and(|v| v.on) && mine {

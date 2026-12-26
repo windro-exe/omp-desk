@@ -28,6 +28,12 @@ pub fn station(ui: &Ui, kit: &mut Kit, at: Pos2, live: bool, failed: bool) {
 pub fn track(ui: &Ui, look: &Look, r: Rect) {
     ui.painter().vline(r.min.x + 13.5, r.y_range(), Stroke::new(1.0, look.hair));
 }
+fn folding(key: String, open: bool, what: &str) -> Choice {
+    choice(if open { "chevron-right" } else { "chevron-down" }, format!("{} {what}", if open { "Hide" } else { "Show" }), move |_, _, k| {
+        k.open.insert(key, !open);
+        k.turns += 1;
+    })
+}
 fn turn_key(id: &str) -> String {
     format!("card {id}")
 }
@@ -224,6 +230,14 @@ pub fn command(ui: &mut Ui, kit: &mut Kit, c: Command, w: f32, place: Where) {
         readout(ui, kit, c.id, &text, c.going, c.failed, &gone, w, place);
         ui.add_space(18.0);
         track(ui, look, Rect::from_min_max(pos2(top.x, from), pos2(top.x + w, ui.cursor().min.y)));
+    }
+    if let Some(at) = kit.asked(ui, Rect::from_min_max(top, pos2(top.x + w, ui.cursor().min.y))) {
+        let mut list = vec![copying("Copy command", c.line.into())];
+        if !text.trim().is_empty() {
+            list.push(copying("Copy output", text));
+        }
+        list.push(folding(turn_key(c.id), c.open, "output"));
+        kit.talk_menu(ui, at, place.view, list);
     }
     ui.add_space(6.0);
 }
@@ -655,16 +669,22 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, w: f32, place: Wher
     if hit.clicked() {
         kit.turn(&key, !open);
     }
-    if file && hit.secondary_clicked() && let Some(s) = crate::spot::path_in(&line) {
-        let list = offers(place, s);
-        kit.menu(hit.interact_pointer_pos().unwrap_or(r.left_bottom()), list);
+    if open {
+        body(ui, kit, &c, d, &line, failed, w, place);
+        ui.add_space(12.0);
+        track(ui, look, Rect::from_min_max(pos2(top.x, top.y + 36.0), pos2(top.x + w, ui.cursor().min.y)));
     }
-    if !open {
-        return;
+    if let Some(at) = kit.asked(ui, Rect::from_min_max(top, pos2(top.x + w, ui.cursor().min.y))) {
+        let mut list = if file { crate::spot::path_in(&line).map_or(vec![], |s| offers(place, s)) } else { vec![] };
+        let text = c.run.map_or(String::new(), |r| strip(&convo::plain(&r.result["content"])));
+        let from = list.len();
+        if !text.trim().is_empty() {
+            list.push(copying("Copy output", text));
+        }
+        list.push(folding(key, open, "details"));
+        list[from].apart = from > 0;
+        kit.talk_menu(ui, at, place.view, list);
     }
-    body(ui, kit, &c, d, &line, failed, w, place);
-    ui.add_space(12.0);
-    track(ui, look, Rect::from_min_max(pos2(top.x, top.y + 36.0), pos2(top.x + w, ui.cursor().min.y)));
 }
 
 /// Long output folds to its first lines, or its last where the end matters.

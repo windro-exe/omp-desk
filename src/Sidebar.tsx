@@ -7,9 +7,11 @@ import { Island, Mark, type Mood } from './line'
 import { flow, springy } from './motion'
 import { offered, told } from './update'
 import { askText, overlay, page, setDoomed, setOverlay, setPlace, setSheet, setSplit } from './panel'
+import { copying, offer, reveal } from './Names'
 import { prefs, setPref } from './prefs'
+import { instruct } from './settings/Instructions'
 import { openTabs, act, answer, ask, closeView, command, copyPath, here, hostName, hosts, isDesktop, loadSessions, nameOf, newSession, openSession, set, state, titleOf, view, viewOfTab, wide, type Session, type Tab, type View } from './store'
-import { ago, Icon, IconButton, Menu, rank, strip } from './ui'
+import { ago, Icon, IconButton, Menu, rank, strip, type Choice } from './ui'
 import { rippleFrom, wake, world } from './world'
 
 const samePath = (a: string, b: string) => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
@@ -98,8 +100,8 @@ const menuFor = (s: Session) => () => {
 		{ label: pinned ? 'Unpin' : 'Pin', icon: pinned ? 'pin-off' : 'pin', run: () => setPref('pins', pinned ? prefs.pins.filter(x => x !== s.id) : [...prefs.pins, s.id]) },
 		v && { label: 'Rename', icon: 'pencil', run: () => renameSession(v) },
 		{ label: 'Copy file path', icon: 'copy', run: () => copyPath(s.path) },
-		v && { label: v.tab ? 'Close and stop omp' : 'Close', icon: 'x', run: () => act(closeView(v.id)) },
-		{ label: 'Delete', icon: 'trash-2', danger: true, run: () => setDoomed({ path: s.path, name: s.title || s.first || 'Untitled' }) },
+		v && { label: v.tab ? 'Close and stop omp' : 'Close', icon: 'x', apart: true, run: () => act(closeView(v.id)) },
+		{ label: 'Delete', icon: 'trash-2', danger: true, apart: !v, run: () => setDoomed({ path: s.path, name: s.title || s.first || 'Untitled' }) },
 	]
 }
 
@@ -111,7 +113,7 @@ function Live(p: { t: Tab }) {
 	const reply = (value: string) => (v() ? answer(v()!.id, a(), { value }) : act(ask('send', { tab: p.t.id, frame: { type: 'extension_ui_response', id: a().id, value } })))
 	const where = () => ({ path: p.t.path, cwd: p.t.cwd, tab: p.t.id })
 	return (
-		<li class={`live ${tabMood(p.t)}${here() ? ' here' : ''}`}>
+		<li class={`live ${tabMood(p.t)}${here() ? ' here' : ''}`} ref={el => offer(el, () => (s => (s ? menuFor(s)() : []))(sessionOf(p.t)))}>
 			<button type="button" class="live-open lit" data-hover aria-current={here() ? 'page' : undefined} data-tip={tabTitle(p.t)} data-side={wide() && !prefs.sidebar ? 'right' : 'down'} data-cut onPointerDown={e => carry(where(), tabTitle(p.t), seed(), e)} onClick={() => !carried() && open(where())}>
 				<Island class="print" seed={seed()} size={112} mood={tabMood(p.t)} />
 				<Island seed={seed()} size={28} mood={tabMood(p.t)} />
@@ -144,7 +146,7 @@ function Row(p: { s: Session }) {
 	const here = () => !page() && view()?.path === p.s.path
 	const name = () => p.s.title || p.s.first || 'Untitled'
 	return (
-		<li class="row" classList={{ here: here() }} onPointerEnter={() => setPointed(p.s.path)} onPointerLeave={() => setPointed('')}>
+		<li class="row" ref={el => offer(el, menuFor(p.s))} classList={{ here: here() }} onPointerEnter={() => setPointed(p.s.path)} onPointerLeave={() => setPointed('')}>
 			<button type="button" class="row-open" data-hover aria-current={here() ? 'page' : undefined} data-tip={name()} data-side="down" data-cut onPointerDown={e => carry(p.s, name(), p.s.path, e)} onClick={() => !carried() && open(p.s)}>
 				<Island seed={p.s.path} size={24} />
 				<i class="when" style={{ '--k': fresh(p.s.modified) }} />
@@ -189,6 +191,7 @@ export function Sidebar() {
 	/** The folder of the user is where sessions without a project run. */
 	const project = (cwd: string) => (state.home && samePath(cwd, state.home) ? 'No project' : nameOf(cwd))
 	const found = createMemo(() => rank(shown(), find(), s => `${s.title ?? ''} ${s.first} ${nameOf(s.cwd)}`).slice(0, 80))
+	const begin = (cwd: string) => (setSheet(false), setOverlay(''), act(newSession(cwd)))
 	const toggle = (cwd: string) => (setPref('closedGroups', prefs.closedGroups.includes(cwd) ? prefs.closedGroups.filter(x => x !== cwd) : [...prefs.closedGroups, cwd]), wake(700))
 
 	onMount(() => {
@@ -247,13 +250,19 @@ export function Sidebar() {
 							const max = () => limit()[cwd] ?? (rail() ? 3 : 5)
 							return (
 								<section class="group" classList={{ closed: closed() }}>
-									<h2>
+									<h2 ref={el => offer(el, () => [
+										{ label: 'New session here', icon: 'plus', run: () => begin(cwd) },
+										project(cwd) !== 'No project' && { label: 'Project instructions', icon: 'book-open', run: () => (setSheet(false), instruct(cwd)) },
+										isDesktop && { label: `Open in ${state.explorer}`, icon: 'folder-open', apart: true, run: () => reveal(cwd) },
+										{ ...(copying('Copy path', cwd) as object), apart: !isDesktop } as Choice,
+										{ label: closed() ? 'Show sessions' : 'Hide sessions', icon: closed() ? 'chevron-down' : 'chevron-right', apart: true, run: () => toggle(cwd) },
+									])}>
 										<button type="button" aria-expanded={!closed()} data-tip={cwd} data-side="down" onClick={() => toggle(cwd)}>
 											<Island seed={cwd} size={18} />
 											<span>{project(cwd)}</span>
 											<Icon name="chevron-down" size={13} />
 										</button>
-										<IconButton icon="plus" size={14} label={`New session in ${project(cwd)}`} onClick={() => (setSheet(false), setOverlay(''), act(newSession(cwd)))} />
+										<IconButton icon="plus" size={14} label={`New session in ${project(cwd)}`} onClick={() => begin(cwd)} />
 									</h2>
 									<ul ref={el => flow(el, () => tabs().map(t => t.id).join())} class="lives"><For each={tabs()}>{t => <Live t={t} />}</For></ul>
 									<div class="fold">

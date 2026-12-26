@@ -1,6 +1,7 @@
 // A shell command as a line with stops, and what it printed as instruments.
 import { createMemo, createSignal, For, Index, Match, Show, Switch } from 'solid-js'
 import { Lettering } from './line'
+import { copying, offer } from './Names'
 import { Station } from './parts'
 import { Copy, duration, Icon, strip } from './ui'
 import { bytes, read, steps, type Part } from './read'
@@ -38,7 +39,7 @@ export function ShellCard(p: P) {
 	const down = () => whole() || all().length > 5
 	const end = () => (going() ? 'Running' : p.state === 'stopped' ? 'Stopped' : p.state === 'behind' ? 'In the background' : (p.ms ?? 0) > 0 ? duration(p.ms!) : failed() ? 'Failed' : 'Done')
 	return (
-		<section ref={p.ref} class="tool sh" classList={{ live: going(), failed: failed(), open: p.open }}>
+		<section ref={el => (p.ref?.(el), offer(el, () => [copying('Copy command', p.command), !!text() && copying('Copy output', text()), { label: p.open ? 'Hide output' : 'Show output', icon: p.open ? 'chevron-up' : 'chevron-down', run: p.onOpen }]))} class="tool sh" classList={{ live: going(), failed: failed(), open: p.open }}>
 			<Station live={going()} />
 			<div class="route" classList={{ stacked: down(), lone: all().length === 1 }}>
 				<ol aria-label={going() ? 'Running' : 'Ran'}>

@@ -215,6 +215,31 @@ pub fn colour(code: &str, lang: &str, look: &Look, size: f32, line: f32, base: C
     job
 }
 
+/// The words alone, as they are read.
+pub fn plain(text: &str) -> String {
+    let line = |runs: &[Run]| runs.iter().map(|r| r.text.as_str()).collect::<String>();
+    let mut out = String::new();
+    let mut before = false;
+    for p in parts(text) {
+        let entry = p.mark.is_some() && p.depth > 0;
+        if !out.is_empty() {
+            out.push_str(if entry && before { "\n" } else { "\n\n" });
+        }
+        before = p.depth > 0;
+        out.push_str(&"  ".repeat(p.depth.saturating_sub(1)));
+        if let Some(m) = &p.mark {
+            out.push_str(&format!("{m} "));
+        }
+        match &p.kind {
+            Kind::Head(_, r) | Kind::Text(r) => out.push_str(&line(r)),
+            Kind::Code(_, body) => out.push_str(body.trim_end()),
+            Kind::Table(rows) => out.push_str(&rows.iter().map(|r| r.iter().map(|c| line(c)).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n")),
+            Kind::Rule => out.push_str("---"),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +267,9 @@ mod tests {
         for (code, lang) in [("let a = \"x\\\"y\"; // ü\n/* open", "ts"), ("# hi\nprint('é' + 12.5)\n'open", "py"), ("fn a<'a>(x: &'a str) -> 5 { }", "rust"), ("<a href=\"b\">c</a> <!-- d", "html"), ("--- - -> €", "sql"), ("plain ü", "")] {
             assert_eq!(colour(code, lang, &look, 12.0, 18.0, Color32::WHITE).text, code);
         }
+    }
+    #[test]
+    fn plain_words_keep_their_order() {
+        assert_eq!(plain("# A **b**\n\nSee [c](https://d.e) and `f`.\n\n- one\n- two\n\n| g | h |\n|---|---|\n| 1 | 2 |\n\n```js\nx()\n```"), "A b\n\nSee c and f.\n\n• one\n• two\n\ng\th\n1\t2\n\nx()");
     }
 }

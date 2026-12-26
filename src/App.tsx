@@ -78,7 +78,7 @@ function Handle(p: { pref: 'sidebarWidth' | 'drawerWidth'; side: 1 | -1; min: nu
 }
 
 const LINK: Record<string, string> = { connecting: 'Connecting…', lost: 'Connection lost. Trying again…', refused: 'This device is no longer paired.' }
-const WIDTH = { narrow: '640px', medium: '760px', wide: '980px', full: '100%' }
+const WIDTH = { narrow: '640px', medium: '816px', wide: '980px', full: '100%' }
 const ROOM = { compact: 0.72, comfortable: 1, roomy: 1.34 }
 
 export function App() {

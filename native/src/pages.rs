@@ -194,6 +194,7 @@ impl Sheets {
             c.set_clip_rect(f);
             let was = self.text.clone();
             let res = c.add(TextEdit::singleline(&mut self.text).id(field).hint_text(RichText::new(hint).font(sans(15.4)).color(look.ink3)).font(sans(15.4)).text_color(look.fg).frame(Frame::NONE).margin(Margin::ZERO).desired_width(f.width()));
+            in_field(&c, kit, &res, false);
             res.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, name));
             if self.text != was {
                 self.at = 0;

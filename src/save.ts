@@ -13,6 +13,26 @@ const told = (s: string) => {
 }
 const megabytes = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0)
 
+/** A picture of the conversation, given as a data address. */
+export async function saveImage(src: string) {
+	const [, kind, data] = /^data:image\/([a-z]+)[^,]*,(.+)$/s.exec(src) ?? []
+	if (!data) throw new Error('This image could not be read')
+	const name = `omp image ${new Date().toLocaleString('sv').replace(/:/g, '.')}.${kind}`
+	const shelf = (globalThis as { ompShelf?: Shelf }).ompShelf
+	if (!shelf) return Object.assign(document.createElement('a'), { href: src, download: name }).click()
+	const of = +told(shelf.open(name))
+	let whole = false
+	try {
+		// Whole groups of four letters: each piece is read by itself.
+		for (let i = 0; i < data.length; i += 400_000) told(shelf.write(of, data.slice(i, i + 400_000)))
+		whole = true
+	} finally {
+		const end = shelf.close(of, whole)
+		if (whole) told(end)
+	}
+	toast(`${name} is in Downloads. Tap to open it.`, 'info', { run: () => told(shelf.show(of)) })
+}
+
 export async function download(path: string) {
 	const name = nameOf(path)
 	const shelf = (globalThis as { ompShelf?: Shelf }).ompShelf

@@ -188,7 +188,7 @@ pub fn drop_down(ui: &Ui, kit: &Kit, right: Pos2, id: &str, text: &str, icon: &s
 }
 /// The list of a drop-down, under it, the chosen one marked.
 pub fn list(kit: &mut Kit, under: Rect, choices: Vec<(String, bool, Later)>) {
-    let list = choices.into_iter().map(|(label, on, run)| Choice { icon: if on { "check" } else { "" }, label, hint: String::new(), run }).collect();
+    let list = choices.into_iter().map(|(label, on, run)| Choice { icon: if on { "check" } else { "" }, label, hint: String::new(), run, apart: false, bad: false }).collect();
     kit.menu(under.left_bottom() + vec2(0.0, 4.0), list);
 }
 /// Stops from little to much. While it is held it only shows; the answer comes when it is let go.
@@ -250,6 +250,7 @@ pub fn field(ui: &mut Ui, kit: &Kit, edits: &mut HashMap<String, String>, r: Rec
     c.set_clip_rect(r.intersect(ui.clip_rect()));
     let edit = TextEdit::singleline(&mut text).id(id).password(hide).hint_text(RichText::new(hint).font(sans(14.0)).color(look.ink3)).font(sans(14.0)).text_color(look.fg).frame(Frame::NONE).margin(Margin::ZERO).desired_width(r.width() - 26.0).align(if right { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER });
     let res = c.add(edit);
+    in_field(&c, kit, &res, hide);
     res.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, key));
     ui.memory_mut(|m| m.set_focus_lock_filter(id, EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: false, escape: true }));
     if res.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -279,6 +280,7 @@ pub fn typed(ui: &mut Ui, kit: &Kit, r: Rect, id: Id, text: &mut String, hint: &
     let edit = if many { TextEdit::multiline(text).desired_rows(3).min_size(vec2(0.0, r.height() - 20.0)) } else { TextEdit::singleline(text) };
     let edit = edit.id(id).hint_text(RichText::new(hint).font(font.clone()).color(look.ink3)).font(font).text_color(look.fg).frame(Frame::NONE).margin(Margin::ZERO).desired_width(r.width() - 26.0);
     let res = if many { ScrollArea::vertical().id_salt(id).max_height(r.height() - 20.0).show(&mut c, |ui| ui.add(edit)).inner } else { c.add(edit) };
+    in_field(&c, kit, &res, false);
     res.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, hint));
     res
 }

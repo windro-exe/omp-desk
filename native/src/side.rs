@@ -2,7 +2,7 @@
 use crate::{
     art,
     composer::{once, rank, write_in},
-    desk::{Desk, Session, Tab, View, name_of, same, session_title},
+    desk::{Desk, Hand, Session, Tab, View, name_of, same, session_title},
     pen::*,
     theme::{blend, over},
 };
@@ -272,12 +272,28 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
                     plates.chosen = Some(());
                     kit.later(move |h, d, _| drop(h.new_session(d, &cwd)));
                 }
+                let cwd = g.cwd.to_string();
+                let fold = move |_: &Hand, d: &mut Desk, _: &mut Kept| {
+                    let l = &mut d.prefs.closed_groups;
+                    if l.contains(&cwd) { l.retain(|c| *c != cwd) } else { l.push(cwd) }
+                };
+                if let Some(at) = kit.asked(ui, r) {
+                    let cwd = || g.cwd.to_string();
+                    let (a, b, c, e) = (cwd(), cwd(), cwd(), cwd());
+                    let mut list = vec![choice("plus", "New session here", move |h, d, _| drop(h.new_session(d, &a)))];
+                    if name != "No project" {
+                        list.push(choice("book-open", "Project instructions", move |_, _, k| (k.guide, k.go) = (Some(b), Some("settings"))));
+                    }
+                    list.extend([
+                        choice("folder-open", format!("Open in {}", d.explorer), move |h, _, _| ask(h, "reveal", json!({ "path": c }))).apart(),
+                        choice("terminal", "Open terminal here", move |h, _, _| ask(h, "console", json!({ "cwd": e }))),
+                        copying("Copy path", cwd()),
+                        choice(if closed { "chevron-down" } else { "chevron-right" }, if closed { "Show sessions" } else { "Hide sessions" }, fold.clone()).apart(),
+                    ]);
+                    kit.menu(at, list);
+                }
                 if hit.on_hover_text(g.cwd).clicked() {
-                    let cwd = g.cwd.to_string();
-                    kit.later(move |_, d, _| {
-                        let l = &mut d.prefs.closed_groups;
-                        if l.contains(&cwd) { l.retain(|c| *c != cwd) } else { l.push(cwd) }
-                    });
+                    kit.later(fold);
                 }
             } else {
                 ui.add_space(8.0);
@@ -344,7 +360,7 @@ impl Row {
         self.chosen = Some(());
         kit.later(move |h, d, _| h.open_session(d, path.as_deref(), &cwd, tab.as_deref()));
     }
-    fn menu(&self, kit: &mut Kit, d: &Desk, s: &Session, at: Pos2) {
+    fn menu(&self, ui: &Ui, kit: &mut Kit, d: &Desk, s: &Session, at: Pos2) {
         let pinned = d.prefs.pins.contains(&s.id);
         let id = s.id.clone();
         let mut list = vec![choice(if pinned { "pin-off" } else { "pin" }, if pinned { "Unpin" } else { "Pin" }, move |_, d, _| if pinned { d.prefs.pins.retain(|p| *p != id) } else { d.prefs.pins.push(id) })];
@@ -353,20 +369,34 @@ impl Row {
             let (id, name) = (v.id.clone(), session_title(s));
             list.push(choice("pencil", "Rename", move |_, _, k| k.naming = Some((id, name))));
         }
-        let path = s.path.clone();
-        list.push(choice("copy", "Copy file path", move |_, d, k| {
-            k.clip = Some(path);
-            d.toast("Copied", crate::convo::Level::Info);
-        }));
+        let from = list.len();
+        // Two conversations need the room for both.
+        if let Some(f) = d.now().filter(|f| f.path.as_ref() != Some(&s.path) && ui.ctx().content_rect().width() > 1120.0) {
+            let (was, path, cwd) = (f.id.clone(), s.path.clone(), s.cwd.clone());
+            list.push(choice("columns-2", "Open beside", move |h, d, k| {
+                h.open_session(d, Some(&path), &cwd, None);
+                if d.current != was {
+                    k.beside = vec![was.clone(), d.current.clone()];
+                    k.split = Some(Some([was, d.current.clone()]));
+                    k.go = Some("");
+                }
+            }));
+        }
+        if let Some(v) = v {
+            let id = v.id.clone();
+            list.push(choice("download", "Export as HTML", move |h, _, _| crate::bench::export(h, &id)));
+        }
+        list.push(copying("Copy file path", s.path.clone()));
+        list[from].apart = true;
         if let Some(v) = v {
             let id = v.id.clone();
             list.push(choice("x", if v.tab.is_some() { "Close and stop omp" } else { "Close" }, move |h, _, _| {
                 let me = h.clone();
                 h.run(async move { me.close_view(&id).await });
-            }));
+            }).apart());
         }
         let gone = (s.path.clone(), session_title(s));
-        list.push(choice("trash-2", "Delete", move |_, _, k| k.doomed = Some(gone)));
+        list.push(Choice { bad: true, apart: v.is_none(), ..choice("trash-2", "Delete", move |_, _, k| k.doomed = Some(gone)) });
         kit.menu(at, list);
     }
     fn saved(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &Session, front: Option<&View>, w: f32) {
@@ -402,12 +432,12 @@ impl Row {
                 ui.painter().text(pos2(r.max.x - 38.0, y), Align2::RIGHT_CENTER, time, sans(12.25), look.ink3);
                 let m = ui.push_id(&s.path, |ui| button(ui, kit, pos2(r.max.x - 20.0, y), 28.0, "ellipsis", "Session actions")).inner;
                 if m.clicked() {
-                    self.menu(kit, d, s, m.rect.left_bottom() + vec2(0.0, 4.0));
+                    self.menu(ui, kit, d, s, m.rect.left_bottom() + vec2(0.0, 4.0));
                 }
             }
         }
-        if hit.secondary_clicked() {
-            self.menu(kit, d, s, hit.interact_pointer_pos().unwrap_or(r.left_bottom()));
+        if let Some(at) = kit.asked(ui, r) {
+            self.menu(ui, kit, d, s, at);
         }
         if Self::taken(ui, hit.rect) {
             self.carry = Some(Carry { path: Some(s.path.clone()), cwd: s.cwd.clone(), tab: None, name: name.clone() });
@@ -472,7 +502,7 @@ impl Row {
                 let b = ui.push_id(&t.id, |ui| button(ui, kit, pos2(r.max.x - 20.0, y), 28.0, if saved.is_some() { "ellipsis" } else { "x" }, if saved.is_some() { "Session actions" } else { "Close" })).inner;
                 if b.clicked() {
                     match (saved, v) {
-                        (Some(s), _) => self.menu(kit, d, s, b.rect.left_bottom() + vec2(0.0, 4.0)),
+                        (Some(s), _) => self.menu(ui, kit, d, s, b.rect.left_bottom() + vec2(0.0, 4.0)),
                         (None, Some(v)) => {
                             let (h, id) = (kit.hand.clone(), v.id.clone());
                             kit.hand.run(async move { h.close_view(&id).await });
@@ -485,8 +515,8 @@ impl Row {
                 }
             }
         }
-        if hit.secondary_clicked() && let Some(s) = session_of(d, t) {
-            self.menu(kit, d, s, hit.interact_pointer_pos().unwrap_or(r.left_bottom()));
+        if let Some(s) = session_of(d, t) && let Some(at) = kit.asked(ui, hit.rect) {
+            self.menu(ui, kit, d, s, at);
         }
         if Self::taken(ui, hit.rect) {
             self.carry = Some(Carry { path: t.path.clone(), cwd: t.cwd.clone(), tab: Some(t.id.clone()), name: name.clone() });
