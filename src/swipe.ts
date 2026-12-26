@@ -1,4 +1,4 @@
-// On a phone, a pull to the right in a conversation brings the session list along with the finger; a pull to the left takes it away.
+// On a phone, a pull to the right in a conversation or on the start screen brings the session list along with the finger; a pull to the left takes it away.
 import { onCleanup, onMount } from 'solid-js'
 import { lands } from './Margin'
 import { animate } from './motion'
@@ -25,7 +25,7 @@ export function sheetPull() {
 	const down = (e: PointerEvent) => {
 		const el = e.target as Element
 		if (wide() || !e.isPrimary || e.pointerType === 'mouse' || document.querySelector('dialog[open]')) return
-		const field = el.closest(sheet() ? '.sheet, .scrim' : '.chats')
+		const field = el.closest(sheet() ? '.sheet, .scrim' : '.chats, .home')
 		if (!field || margin() || sideways(el, field)) return
 		k = +sheet()
 		from = { x: e.clientX, y: e.clientY, id: e.pointerId, on: false, k, t: e.timeStamp, was: k }

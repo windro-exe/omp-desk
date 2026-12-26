@@ -125,7 +125,7 @@ pub struct Entry {
     group: String,
 }
 /// The app's own: id, category, name and text. The rest of what they are is in `control`.
-const APP: [[&str; 4]; 18] = [
+const APP: [[&str; 4]; 19] = [
     ["theme", "appearance", "Theme", "Colours of the whole app."],
     ["accent", "appearance", "Accent colour", "The first one belongs to the theme."],
     ["size", "appearance", "Text size", "Everything grows with it."],
@@ -143,6 +143,7 @@ const APP: [[&str; 4]; 18] = [
     ["phone", "general", "Your phone", "See the same sessions on your phone."],
     ["reset", "general", "Reset this app", "Look, chat and shortcuts go back to how they came. omp’s settings stay."],
     ["agents", "agents", "Your agents", "Switch one off, or give it a model of its own."],
+    ["instructions", "instructions", "Files with instructions", "AGENTS.md, APPEND_SYSTEM.md, RULES.md and others."],
     ["secrets", "permissions", "Saved secrets", "omp can use them by name, and never sees more than the name."],
 ];
 /// Settings that matter to one provider only: its name, what its ids start with, and what the settings start with.
@@ -219,7 +220,7 @@ fn gather(d: &Desk) -> Vec<Arc<Entry>> {
 fn pref_of(id: &str) -> Option<&str> {
     match id.strip_prefix("app.")? {
         "enter" => Some("enterSends"),
-        "phone" | "reset" | "agents" | "secrets" => None,
+        "phone" | "reset" | "agents" | "secrets" | "instructions" => None,
         k => Some(k),
     }
 }
@@ -332,6 +333,7 @@ pub struct Settings {
     leaving: String,
     pick: Option<(String, String)>,
     pub providers: providers::Providers,
+    guide: crate::guide::Guide,
 }
 impl Settings {
     pub fn entry(&self, id: &str) -> Option<Arc<Entry>> {
@@ -408,7 +410,9 @@ impl Settings {
         let busy = !self.query.is_empty() || self.only_mine;
         // What is new needs no sample beside it.
         let updates = at == "updates" && !busy;
-        let aside = r.width() >= 1040.0 && !updates;
+        // Nor do files that are written here.
+        let guide = at == "instructions" && !busy;
+        let aside = r.width() >= 1040.0 && !updates && !guide;
         let w = body.width() - 14.0 - if aside { 360.0 } else { 0.0 };
         let inside = self.place.contains('/');
         let cat = cats().find(|c| c["id"] == at.as_str()).unwrap_or(&Value::Null);
@@ -448,7 +452,7 @@ impl Settings {
                 cut(ui.painter(), h.min + vec2(80.0, 45.0), cat["text"].as_str().unwrap_or_default(), sans(14.0), look.ink3, w - 80.0);
             }
             let top = ui.cursor().min.y;
-            if !aside && !busy && !updates {
+            if !aside && !busy && !updates && !guide {
                 let sw = w.min(420.0);
                 self.sample(ui, kit, d, &at, sw);
                 ui.add_space(22.0);
@@ -468,6 +472,10 @@ impl Settings {
                 }
             } else if updates {
                 crate::update::page(ui, kit, d, w);
+            } else if guide {
+                let mut at = std::mem::take(&mut self.place);
+                self.guide.page(ui, kit, d, &mut at, w, (body.height() - 250.0).max(220.0));
+                self.place = at;
             } else if at == "providers" {
                 providers::page(ui, kit, d, self, w, &mine, &mut hot);
                 if !inside {
@@ -477,7 +485,7 @@ impl Settings {
             } else {
                 self.rows(ui, kit, d, cat, w, &mine, &mut hot);
             }
-            ui.add_space(120.0);
+            ui.add_space(if guide && inside { 10.0 } else { 120.0 });
             if aside {
                 // It stays in sight while the settings scroll past.
                 let clip = ui.clip_rect();
@@ -771,6 +779,15 @@ impl Settings {
                     } else {
                         kit.later(|_, d, _| { d.prefs.reset(); d.toast("The app is back to how it came", Level::Info) });
                     }
+                }
+                return w;
+            }
+            "app.instructions" => {
+                let w = act_wide(ui, "Open");
+                if let Some(at) = at && pill(ui, kit, at - vec2(w, 18.0), "Open", false, false).clicked() {
+                    self.place = "instructions".into();
+                    self.query.clear();
+                    self.only_mine = false;
                 }
                 return w;
             }

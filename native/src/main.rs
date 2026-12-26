@@ -14,6 +14,7 @@ mod desk;
 mod drive;
 mod fonts;
 mod form;
+mod guide;
 #[cfg(windows)]
 mod hold;
 mod html;
@@ -47,6 +48,8 @@ mod well;
 mod host;
 #[path = "../../src-tauri/src/link.rs"]
 mod link;
+#[path = "../../src-tauri/src/notes.rs"]
+mod notes;
 #[path = "../../src-tauri/src/open.rs"]
 mod open;
 #[path = "../../src-tauri/src/plugins.rs"]

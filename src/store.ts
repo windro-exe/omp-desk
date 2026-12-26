@@ -82,7 +82,10 @@ export const isDesktop = !!desktop
 
 let link: Link | undefined
 /** `id` and `op` are the request's own, so no argument may be called that. */
-export const ask = <T = any>(op: string, args?: { id?: never; op?: never; [k: string]: unknown }) => (link ? link.request<T>(op, args) : Promise.reject(new Error('Not connected')))
+export const ask = <T = any>(op: string, args?: { id?: never; op?: never; [k: string]: unknown }) => (link ? link.request<T>(op, args) : Promise.reject(new Error('Not connected'))).catch((e: Error) => {
+	// The phone's page can be newer than the app it talks to.
+	throw e.message.startsWith('Unknown request') ? new Error('omp desk on your computer is too old for this. Update it there: Settings, Updates.') : e
+})
 
 export function parsePairing(input: string): Endpoint | undefined {
 	try {

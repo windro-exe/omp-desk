@@ -1,5 +1,5 @@
 //! Owns the omp processes and answers the interface's requests.
-use crate::{link, open, plugins, services, sessions, shell};
+use crate::{link, notes, open, plugins, services, sessions, shell};
 use axum::{
     Router,
     extract::{
@@ -671,6 +671,23 @@ impl Host {
             "part" => {
                 let (path, from) = (s("path")?.to_string(), req["from"].as_u64().unwrap_or(0));
                 blocking(move || read_part(&path, from)).await?
+            }
+            "new-folder" => {
+                let (path, name) = (s("path")?.to_string(), s("name")?.to_string());
+                blocking(move || notes::folder(&path, &name)).await?
+            }
+            "notes" | "note" | "note-save" => {
+                let cwd = s("cwd")?.to_string();
+                let md = if cwd.is_empty() { json!([]) } else { files(&cwd).await? };
+                let (op, req) = (op.to_string(), req.clone());
+                blocking(move || {
+                    let all = notes::list(&cwd, &md);
+                    if op == "notes" {
+                        return Ok(all);
+                    }
+                    let path = notes::known(&all, req["path"].as_str().unwrap_or_default())?;
+                    if op == "note" { notes::read(&path) } else { notes::write(&path, req["text"].as_str().ok_or("Missing text")?, req["at"].as_u64()) }
+                }).await?
             }
             "files" => files(s("cwd")?).await?,
             "places" => blocking(|| Ok(open::places())).await?,

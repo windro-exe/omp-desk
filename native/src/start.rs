@@ -451,9 +451,10 @@ impl Start {
                     all.push(d.home.clone());
                 }
                 let now = self.cwd(d);
-                let tall = (all.len() as f32 * 38.0).min(228.0);
-                ScrollArea::vertical().id_salt("folders").max_height(tall).auto_shrink(false).show_rows(ui, 38.0, all.len(), |ui, range| {
-                    for f in &all[range] {
+                let tall = ((all.len() + 1) as f32 * 38.0).min(228.0);
+                ScrollArea::vertical().id_salt("folders").max_height(tall).auto_shrink(false).show_rows(ui, 38.0, all.len() + 1, |ui, range| {
+                    let last = range.end > all.len();
+                    for f in &all[range.start..range.end.min(all.len())] {
                         let (_, r) = ui.allocate_space(vec2(w, 38.0));
                         let on = *f == now;
                         let hit = press(ui, r, f, name_of(f));
@@ -467,6 +468,18 @@ impl Start {
                         }
                         if hit.clicked() {
                             self.folder = f.clone();
+                            self.pick = Pick::None;
+                        }
+                    }
+                    if last {
+                        let (_, r) = ui.allocate_space(vec2(w, 38.0));
+                        let hit = press(ui, r, "another folder", "Another folder…");
+                        if hit.hovered() {
+                            ui.painter().rect_filled(r, 10.0, look.wash);
+                        }
+                        ui.painter().text(pos2(r.min.x + 12.0, r.center().y), Align2::LEFT_CENTER, "Another folder…", mid(14.0), look.fg);
+                        if hit.clicked() {
+                            kit.kept.sheet = Some("folder");
                             self.pick = Pick::None;
                         }
                     }

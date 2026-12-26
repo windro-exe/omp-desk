@@ -3,6 +3,8 @@ mod host;
 #[cfg(desktop)]
 mod link;
 #[cfg(desktop)]
+mod notes;
+#[cfg(desktop)]
 mod open;
 #[cfg(desktop)]
 mod plugins;

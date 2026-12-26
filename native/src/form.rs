@@ -276,7 +276,7 @@ pub fn typed(ui: &mut Ui, kit: &Kit, r: Rect, id: Id, text: &mut String, hint: &
     let font = if code { mono(12.6) } else { sans(14.0) };
     let mut c = ui.new_child(UiBuilder::new().id_salt(id).max_rect(r.shrink2(vec2(13.0, if many { 10.0 } else { 0.0 }))).layout(if many { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) }));
     c.set_clip_rect(r.shrink(1.0).intersect(ui.clip_rect()));
-    let edit = if many { TextEdit::multiline(text).desired_rows(3) } else { TextEdit::singleline(text) };
+    let edit = if many { TextEdit::multiline(text).desired_rows(3).min_size(vec2(0.0, r.height() - 20.0)) } else { TextEdit::singleline(text) };
     let edit = edit.id(id).hint_text(RichText::new(hint).font(font.clone()).color(look.ink3)).font(font).text_color(look.fg).frame(Frame::NONE).margin(Margin::ZERO).desired_width(r.width() - 26.0);
     let res = if many { ScrollArea::vertical().id_salt(id).max_height(r.height() - 20.0).show(&mut c, |ui| ui.add(edit)).inner } else { c.add(edit) };
     res.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, hint));

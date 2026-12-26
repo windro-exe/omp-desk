@@ -2,6 +2,13 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.4.0 (26 December 2026)
+
+- Settings, Instructions: read and change AGENTS.md, APPEND_SYSTEM.md, RULES.md and the other files omp takes its instructions from, your own and those of a project.
+- Make a new folder right where you choose one for a session.
+- On the phone, the pull to the right opens the sessions from the start screen too.
+- The phone says so when the app on the computer is too old for something.
+
 ## 0.3.0 (26 December 2026)
 
 - The app for Windows installs itself: into your own folder, without an administrator, and out again from the settings of Windows.

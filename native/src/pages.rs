@@ -28,6 +28,9 @@ pub struct Sheets {
     path: String,
     /// The folder that is listed, which is not yet the one asked for while that loads.
     listed: Arc<Value>,
+    /// The name of a new folder while it is typed, and where it came to be.
+    naming: Option<String>,
+    made: Arc<Mutex<Option<String>>>,
     address: Option<String>,
     found: Arc<Mutex<Option<&'static str>>>,
     over: Arc<Mutex<bool>>,
@@ -353,12 +356,40 @@ impl Sheets {
             self.path = s(&self.listed, "parent").into();
             self.args = self.path.clone();
         }
-        let f = Rect::from_min_max(pos2(x + 38.0, r.min.y + 27.0), pos2(r.max.x, r.min.y + 65.0));
+        let f = Rect::from_min_max(pos2(x + 38.0, r.min.y + 27.0), pos2(r.max.x - 42.0, r.min.y + 65.0));
         let res = typed(ui, kit, f, Id::unique("path"), &mut self.args, "Computer", true, false);
         if res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
             self.path = self.args.trim().into();
         }
-        let area = Rect::from_min_max(pos2(x - 6.0, r.min.y + 73.0), r.max);
+        if let Some(p) = self.made.lock().unwrap().take() {
+            (self.args, self.path, self.naming) = (p.clone(), p, None);
+        }
+        let can = !self.path.is_empty() && wrong.is_none();
+        if button(ui, kit, pos2(r.max.x - 18.0, r.min.y + 46.0), 36.0, "folder-plus", "New folder here").clicked() && can {
+            self.naming = if self.naming.is_some() { None } else { Some(String::new()) };
+        }
+        let mut top = r.min.y + 73.0;
+        if let Some(name) = &mut self.naming {
+            let bw = wide(ui.painter(), "Create", mid(14.0)) + 32.0;
+            let id = Id::unique("new folder");
+            if name.is_empty() && !ui.memory(|m| m.has_focus(id)) {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            let res = typed(ui, kit, Rect::from_min_max(pos2(x, top), pos2(r.max.x - bw - 8.0, top + 38.0)), id, name, "Name of the new folder", false, false);
+            let enter = res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if (pill(ui, kit, pos2(r.max.x - bw, top + 1.0), "Create", false, false).clicked() || enter) && !name.trim().is_empty() {
+                let dir = Some(s(&self.listed, "path")).filter(|p| !p.is_empty()).unwrap_or(&self.path);
+                let (h, made, args) = (kit.hand.clone(), self.made.clone(), json!({ "path": dir, "name": name.trim() }));
+                kit.hand.run(async move {
+                    let p = h.ask("new-folder", args).await?;
+                    *made.lock().unwrap() = p.as_str().map(String::from);
+                    h.with(|_| ());
+                    Ok(())
+                });
+            }
+            top += 46.0;
+        }
+        let area = Rect::from_min_max(pos2(x - 6.0, top), r.max);
         let folders: Vec<&str> = if wrong.is_some() { vec![] } else { self.listed["entries"].as_array().into_iter().flatten().filter(|e| e["dir"] == true).filter_map(|e| e["name"].as_str()).collect() };
         if folders.is_empty() {
             let t = wrong.clone().unwrap_or_else(|| if answer.is_none() { "Loading…".into() } else { "No folders inside.".into() });
@@ -391,7 +422,6 @@ impl Sheets {
         let bw = wide(ui.painter(), "Start here", mid(14.0)) + 32.0;
         let here = d.short(&self.path);
         cut(ui.painter(), r.left_center(), if here.is_empty() { "Computer" } else { &here }, mono(12.6), look.ink2, w - bw - 16.0);
-        let can = !self.path.is_empty() && wrong.is_none();
         ui.scope(|ui| {
             if !can {
                 ui.set_opacity(0.5);

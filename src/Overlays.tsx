@@ -49,6 +49,12 @@ function Folder() {
 	const [list] = createResource(path, p => ask('ls', { path: p }).catch(e => ({ error: e.message, entries: [] })))
 	// On the start screen it only names the project; the session begins with the first message.
 	const start = (cwd: string) => (close(), view() || page() ? act(newSession(cwd)) : setCwd(cwd))
+	const [naming, setNaming] = createSignal(false)
+	const make = (e: SubmitEvent) => {
+		e.preventDefault()
+		const name = new FormData(e.currentTarget as HTMLFormElement).get('name')
+		act(ask<string>('new-folder', { path: list.latest?.path ?? path(), name }).then(p => (setNaming(false), setPath(p))))
+	}
 	/** In the folder that is listed, which is not yet the one asked for while that loads. */
 	const join = (name: string) => { const dir = list.latest?.path ?? path(); return dir ? `${dir.replace(/[\\/]$/, '')}${state.sep}${name}` : name }
 	return (
@@ -78,7 +84,14 @@ function Folder() {
 					<form class="path-row" onSubmit={e => (e.preventDefault(), setPath(new FormData(e.currentTarget).get('path') as string))}>
 						<IconButton icon="arrow-up" size={14} label="Up one folder" onClick={() => setPath(list.latest?.parent ?? '')} />
 						<input type="text" name="path" aria-label="Folder path" value={path()} placeholder="Computer" spellcheck={false} />
+						<IconButton icon="folder-plus" size={16} label="New folder here" active={naming()} disabled={!path() || !!list.latest?.error} onClick={() => setNaming(!naming())} />
 					</form>
+					<Show when={naming()}>
+						<form class="new-folder" onSubmit={make} onKeyDown={e => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setNaming(false))}>
+							<input ref={el => queueMicrotask(() => el.focus())} type="text" name="name" required aria-label="Name of the new folder" placeholder="Name of the new folder" autocomplete="off" spellcheck={false} />
+							<button class="button">Create</button>
+						</form>
+					</Show>
 					<ul class="tree-list scroll">
 						<For each={list.latest?.entries.filter((e: any) => e.dir)} fallback={<li class="empty">{list.latest?.error ?? (list.loading ? 'Loading…' : 'No folders inside.')}</li>}>
 							{(e: any) => (
