@@ -264,6 +264,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let (now, front) = ctx.input(|i| (i.time, i.focused));
+        // Windows says when the screen is ready for the next picture. NVIDIA's own wait (`vsync`) now and then spins a whole processor core.
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmFlush();
+        }
         let state = self.hand.desk.clone();
         let mut d = state.lock().unwrap();
 
@@ -857,6 +862,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_title("omp").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../src-tauri/icons/128x128.png")).expect("our own picture")).with_decorations(false).with_inner_size([1320.0, 860.0]).with_min_inner_size([760.0, 520.0]),
         renderer: eframe::Renderer::Glow,
+        glow_options: eframe::egui_glow::GlowConfiguration { vsync: cfg!(not(windows)), ..Default::default() },
         // The map hides what lies behind a mountain.
         depth_buffer: 24,
         persist_window: false,
