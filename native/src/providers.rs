@@ -199,7 +199,7 @@ pub fn page(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Settings, w: f32, mine
     ui.painter().text(r.left_center(), Align2::LEFT_CENTER, "Add a provider", mid(12.6), look.ink3);
     let n = all.iter().filter(|k| k.login).count();
     let sw = 230.0f32.min(w * 0.6);
-    search(ui, kit, Rect::from_min_max(pos2(r.max.x - sw, r.min.y), r.max), Id::unique("search providers"), &mut p.find, &format!("Search {n} providers"));
+    search(ui, kit, Rect::from_min_max(pos2(r.max.x - sw, r.min.y), r.max), Id::unique("search providers"), &mut p.find, &if n == 0 { "Search providers".into() } else { format!("Search {n} providers") });
     ui.add_space(6.0);
     let left: Vec<&Known> = all.iter().filter(|k| k.login && !k.ready && !off.contains(&k.id)).collect();
     let q = p.find.trim().to_string();

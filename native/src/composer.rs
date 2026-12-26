@@ -758,6 +758,11 @@ fn suggest(kit: &mut Kit, v: &View, s: &mut Composer, text: &str, at: usize) {
     }
     let t = token(text, at);
     let mut found = vec![];
+    if t.starts_with('/') && v.commands.is_empty() {
+        // omp is still starting: ask again with the next drawing.
+        s.hints.clear();
+        return;
+    }
     if let Some(rest) = t.strip_prefix('/') {
         let field = |c: &Value, k: &str| c[k].as_str().unwrap_or_default().to_string();
         if let Some((name, sub)) = rest.split_once(' ') {
