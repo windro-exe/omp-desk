@@ -2,6 +2,11 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.1 (26 December 2026)
+
+- Phone: long descriptions of skills and plugins no longer run over the card beside them.
+- On the computer, Chinese, Japanese and Korean text shows as letters instead of empty boxes.
+
 ## 0.6.0 (26 December 2026)
 
 - The phone tells you when omp is done, asks something or stopped with an error, also while the app is closed. Switch it on in Settings, Notifications. It needs the app itself anew, so Android asks you to install it.

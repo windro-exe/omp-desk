@@ -52,6 +52,15 @@ pub fn find(name: &str) -> Option<String> {
     family.to_lowercase().contains(&name.trim().to_lowercase()).then(|| file.into())
 }
 
+/// Signs, Chinese with Japanese, and Korean. These files are large, so they are mapped: only the letters in use take memory.
+// shortcut: scripts whose letters join or stack, such as Arabic and Hindi, are missing; egui cannot set them.
+static SYSTEM: std::sync::LazyLock<Vec<(String, &'static [u8])>> = std::sync::LazyLock::new(|| {
+    ["C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/malgun.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].into_iter().filter_map(|f| {
+        // SAFETY: nobody writes to the system's fonts while they are in use; Windows does not even allow it.
+        let map = unsafe { memmap2::Mmap::map(&std::fs::File::open(f).ok()?) }.ok()?;
+        Some((f.into(), &**Box::leak(Box::new(map))))
+    }).collect()
+});
 pub fn set(ctx: &Context, sans: &str, mono: &str) {
     let mut fonts = FontDefinitions::empty();
     let read = |name: &str| (!name.is_empty()).then(|| find(name)).flatten().and_then(|f| std::fs::read(f).ok()).filter(|b| b.len() > 12);
@@ -63,7 +72,7 @@ pub fn set(ctx: &Context, sans: &str, mono: &str) {
         ("mono", include_bytes!("../assets/mono.ttf"), FontFamily::Monospace),
     ] {
         fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
-        let mut order: Vec<String> = vec![name.into(), "mono".into(), "sans".into(), "signs".into()];
+        let mut order: Vec<String> = vec![name.into(), "mono".into(), "sans".into()];
         // shortcut: a font of yours has one weight here, so headings look like its text; its other files would be needed.
         if name == "mono" && own_mono.is_some() {
             order.insert(0, "own mono".into());
@@ -78,10 +87,9 @@ pub fn set(ctx: &Context, sans: &str, mono: &str) {
         }
     }
     // Signs and scripts the app's own letters lack come from the system.
-    // shortcut: only the first of these that exists, Chinese, Japanese and Korean need a font of their own.
-    match ["C:/Windows/Fonts/seguisym.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].iter().find_map(|f| std::fs::read(f).ok()) {
-        Some(b) => drop(fonts.font_data.insert("signs".into(), Arc::new(FontData::from_owned(b)))),
-        None => fonts.families.values_mut().for_each(|f| f.retain(|n| n != "signs")),
+    for (name, bytes) in SYSTEM.iter() {
+        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_static(bytes)));
+        fonts.families.values_mut().for_each(|f| f.push(name.clone()));
     }
     ctx.set_fonts(fonts);
 }

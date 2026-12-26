@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "omp-desk-native"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64",
@@ -2325,6 +2325,7 @@ dependencies = [
  "image",
  "include_dir",
  "kurbo",
+ "memmap2",
  "pulldown-cmark",
  "qrcodegen",
  "raw-window-handle",
