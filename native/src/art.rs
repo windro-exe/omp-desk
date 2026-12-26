@@ -163,6 +163,24 @@ pub fn turned(p: &Painter, name: &str, mid: Pos2, size: f32, color: Color32, tur
     }
 }
 
+/// A picture of dots, one text for each row, from its upper left corner.
+fn dotted(p: &Painter, at: Pos2, rows: &[&str], gap: f32, size: f32, color: Color32) {
+    for (y, row) in rows.iter().enumerate() {
+        for (x, _) in row.bytes().enumerate().filter(|c| c.1 == b'1') {
+            p.circle_filled(at + vec2(x as f32 + 0.5, y as f32 + 0.5) * gap, size, color);
+        }
+    }
+}
+/// Passed or failed, round `mid`.
+pub fn tick(p: &Painter, mid: Pos2, good: bool, color: Color32) {
+    let rows: &[&str] = if good { &["00001", "00010", "10100", "01000"] } else { &["1001", "0110", "0110", "1001"] };
+    dotted(p, mid - vec2(rows[0].len() as f32, rows.len() as f32) * 1.4, rows, 2.8, 1.3, color);
+}
+/// omp's mark in dots: it waits for your answer.
+pub fn pi_dots(p: &Painter, at: Pos2, color: Color32) {
+    dotted(p, at, &["1111111", "0100100", "0100100", "0100100", "0100110"], 3.4, 1.35, color);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

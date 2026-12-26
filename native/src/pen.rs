@@ -561,19 +561,26 @@ pub fn code(ui: &mut Ui, kit: &mut Kit, job: LayoutJob, left: f32, width: f32, p
 
 /// A reply, `left` in and at most `width` wide.
 pub fn reply(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink: Ink, w: Where) {
+    reply_to(ui, kit, text, left, width, ink, w);
+}
+/// The same, and how far down its last part begins.
+pub fn reply_to(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink: Ink, w: Where) -> f32 {
     let look = kit.look;
-    let mut before = false;
+    let open = ink.open();
+    let (mut before, mut under, mut last) = (false, false, ui.cursor().min.y);
     for (n, part) in md::parts(text).into_iter().enumerate() {
         let entry = part.depth > 0;
         if n > 0 {
             ui.add_space(match part.kind {
-                Kind::Head(..) => ink.size * 1.2,
+                Kind::Head(..) => ink.size * if open { 1.9 } else { 1.2 },
                 // Entries of one list stand closer than paragraphs.
-                _ if entry && before && part.mark.is_some() => ink.size * 0.3,
-                _ => ink.size * 0.72,
+                _ if entry && before && part.mark.is_some() => ink.size * if open { 0.6 } else { 0.3 },
+                _ if under && open => ink.size * 0.6,
+                _ => ink.size * if open { 0.95 } else { 0.72 },
             });
         }
-        before = entry;
+        (before, under) = (entry, matches!(part.kind, Kind::Head(..)));
+        last = ui.cursor().min.y;
         let mut x = left + part.depth as f32 * ink.size * 1.45;
         if part.quote {
             x += ink.size;
@@ -581,9 +588,10 @@ pub fn reply(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink:
         let width = width - (x - left);
         let top = ui.cursor().min.y;
         if let Some(m) = &part.mark {
+            let sign = if open { look.accent_text } else { look.token("mdListBullet") };
             let at = pos2(ui.max_rect().min.x + x - ink.size * 0.5, top + ink.line / 2.0);
             match m.as_str() {
-                "•" => drop(ui.painter().circle_filled(at - vec2(2.0, 0.0), 2.3, look.token("mdListBullet"))),
+                "•" => drop(ui.painter().circle_filled(at - vec2(2.0, 0.0), if open { 2.7 } else { 2.3 }, sign)),
                 "☐" | "☑" => {
                     let r = Rect::from_center_size(at - vec2(4.0, 0.0), Vec2::splat(13.0));
                     if m == "☑" {
@@ -593,7 +601,7 @@ pub fn reply(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink:
                         ui.painter().rect_stroke(r, 4.0, Stroke::new(1.5, look.ink3), StrokeKind::Inside);
                     }
                 }
-                m => drop(ui.painter().text(at + vec2(2.0, 0.0), Align2::RIGHT_CENTER, m, sans(ink.size), look.token("mdListBullet"))),
+                m => drop(ui.painter().text(at + vec2(2.0, 0.0), Align2::RIGHT_CENTER, m, if open { mid(ink.size) } else { sans(ink.size) }, sign)),
             }
         }
         let text_ink = if part.quote { Ink { text: look.token("mdQuote"), ..ink } } else { ink };
@@ -603,7 +611,7 @@ pub fn reply(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink:
                 press_run(ui, kit, &set, runs, w);
             }
             Kind::Head(level, runs) => {
-                let size = ink.size * [1.24, 1.08, 0.95][level.min(&3) - 1];
+                let size = ink.size * if open { [1.34, 1.24, 1.16] } else { [1.24, 1.08, 0.95] }[level.min(&3) - 1];
                 let set = words(ui, kit, md::job(runs, Ink { text: look.token("mdHeading"), size, line: size * 1.3, face: "bold" }, look, width), x);
                 press_run(ui, kit, &set, runs, w);
             }
@@ -632,7 +640,7 @@ pub fn reply(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink:
                         kit.kept.run = Some((cwd, c));
                     }
                 }
-                code(ui, kit, md::colour(body, lang, look, 12.6, 20.2, look.token("mdCodeBlock")), x, width, true, f32::INFINITY, w);
+                code(ui, kit, md::colour(body, lang, look, if open { 13.4 } else { 12.6 }, if open { 22.4 } else { 20.2 }, look.token("mdCodeBlock")), x, width, true, f32::INFINITY, w);
                 if let Some(at) = kit.asked(ui, Rect::from_min_max(r.min + vec2(x, 0.0), pos2(r.min.x + x + width, ui.cursor().min.y))) {
                     let mut list = vec![copying("Copy code", body.clone())];
                     if let Some(c) = one {
@@ -649,30 +657,42 @@ pub fn reply(ui: &mut Ui, kit: &mut Kit, text: &str, left: f32, width: f32, ink:
             ui.painter().vline(ui.max_rect().min.x + x - ink.size + 1.0, top..=ui.cursor().min.y, Stroke::new(2.0, look.token("mdQuoteBorder")));
         }
     }
+    last
 }
 
 /// Columns as wide as their words, narrowed together where the room ends; what then breaks, breaks between words.
 #[allow(clippy::too_many_arguments)]
 fn table(ui: &mut Ui, kit: &mut Kit, rows: &[Vec<Vec<Run>>], left: f32, width: f32, ink: Ink, n: usize, w: Where) {
     let look = kit.look;
-    let ink = Ink { size: 13.0, line: 21.0, ..ink };
-    let set = |c: &[Run], head: bool, width: f32| md::job(c, if head { Ink { text: look.ink2, face: "mid", ..ink } } else { ink }, look, width);
+    let open = ink.open();
+    let ink = if open { Ink { size: 14.4, line: 22.0, ..ink } } else { Ink { size: 13.0, line: 21.0, ..ink } };
+    let (pad, gap) = if open { (20.0, 26.0) } else { (13.0, 14.0) };
+    // A result has its tick in front; where it was only a sign, the tick says it all.
+    let tick = |r: usize, c: &[Run]| md::verdict(c).filter(|_| r > 0);
+    let room_for = |r: usize, c: &[Run]| if tick(r, c).is_some() { 20.0 } else { 0.0 };
+    let set = |c: &[Run], head: bool, width: f32| match tick(usize::from(!head), c) {
+        Some(good) => {
+            let c: Vec<Run> = c.iter().filter(|r| r.text.contains(|x: char| x.is_ascii_alphabetic())).map(|r| Run { bold: false, ..r.clone() }).collect();
+            md::job(&c, Ink { text: if good { look.good } else { look.bad }, ..ink }, look, (width - 20.0).max(1.0))
+        }
+        None => md::job(c, if head { Ink { text: if open { look.fg } else { look.ink2 }, face: "mid", ..ink } } else { ink }, look, width),
+    };
     let cols = rows.iter().map(Vec::len).max().unwrap_or_default();
     if cols == 0 {
         return;
     }
-    let size = |i: usize, width: f32| rows.iter().enumerate().filter_map(|(r, row)| Some(ui.painter().layout_job(set(row.get(i)?, r == 0, width)).size().x)).fold(0.0, f32::max) + 1.0;
+    let size = |i: usize, width: f32| rows.iter().enumerate().filter_map(|(r, row)| { let c = row.get(i)?; Some(ui.painter().layout_job(set(c, r == 0, width)).size().x + room_for(r, c)) }).fold(0.0, f32::max) + 1.0;
     let full: Vec<f32> = (0..cols).map(|i| size(i, f32::INFINITY)).collect();
     // As narrow as the longest word. shortcut: a word over 240 points still breaks, or one address would push the rest out of sight.
-    let word = |r: usize, c: &[Run]| { let mut j = set(c, r == 0, f32::INFINITY); j.text = j.text.replace(' ', "\n"); ui.painter().layout_job(j).size().x + 1.0 };
+    let word = |r: usize, c: &[Run]| { let mut j = set(c, r == 0, f32::INFINITY); j.text = j.text.replace(' ', "\n"); ui.painter().layout_job(j).size().x + 1.0 + room_for(r, c) };
     let least: Vec<f32> = (0..cols).map(|i| rows.iter().enumerate().filter_map(|(r, row)| Some(word(r, row.get(i)?))).fold(0.0, f32::max).min(240.0).min(full[i])).collect();
-    let room = width - 14.0 * cols as f32;
+    let room = width - gap * cols as f32;
     let (all, need) = (full.iter().sum::<f32>(), least.iter().sum::<f32>());
     let k = if all <= room { 1.0 } else { ((room - need) / (all - need).max(1.0)).clamp(0.0, 1.0) };
     let widths: Vec<f32> = full.iter().zip(&least).map(|(f, l)| l + (f - l) * k).collect();
-    let total = widths.iter().sum::<f32>() + 14.0 * cols as f32;
+    let total = widths.iter().sum::<f32>() + gap * cols as f32;
     let laid: Vec<Vec<(LayoutJob, f32)>> = rows.iter().enumerate().map(|(r, row)| row.iter().enumerate().map(|(i, c)| { let j = set(c, r == 0, widths[i]); let h = ui.painter().layout_job(j.clone()).size().y; (j, h) }).collect()).collect();
-    let heights: Vec<f32> = laid.iter().map(|r| r.iter().map(|c| c.1).fold(ink.line, f32::max) + 13.0).collect();
+    let heights: Vec<f32> = laid.iter().map(|r| r.iter().map(|c| c.1).fold(ink.line, f32::max) + pad).collect();
     let (_, r) = ui.allocate_space(vec2(width, heights.iter().sum()));
     if !ui.is_rect_visible(r) {
         return;
@@ -686,10 +706,14 @@ fn table(ui: &mut Ui, kit: &mut Kit, rows: &[Vec<Vec<Run>>], left: f32, width: f
         for (r, row) in laid.into_iter().enumerate() {
             let mut x = from.x;
             for (i, (job, high)) in row.into_iter().enumerate() {
-                let mut cell = ui.new_child(UiBuilder::new().id_salt((r, i)).max_rect(Rect::from_min_size(pos2(x, y + 6.0), vec2(widths[i], high))));
+                let lead = room_for(r, &rows[r][i]);
+                if let Some(good) = tick(r, &rows[r][i]) {
+                    art::tick(ui.painter(), pos2(x + 6.0, y + (pad - 1.0) / 2.0 + ink.line / 2.0), good, if good { look.good } else { look.bad });
+                }
+                let mut cell = ui.new_child(UiBuilder::new().id_salt((r, i)).max_rect(Rect::from_min_size(pos2(x + lead, y + ((pad - 1.0) / 2.0).floor()), vec2(widths[i] - lead, high))));
                 let set = words(&mut cell, kit, job, 0.0);
                 press_run(&cell, kit, &set, &rows[r][i], w);
-                x += widths[i] + 14.0;
+                x += widths[i] + gap;
             }
             y += heights[r];
             ui.painter().hline(from.x..=from.x + total.max(width.min(total)), y - 0.5, Stroke::new(1.0, look.hair));

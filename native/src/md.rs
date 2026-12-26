@@ -132,6 +132,25 @@ pub struct Ink {
     /// The family for words that carry no weight of their own.
     pub face: &'static str,
 }
+impl Ink {
+    /// omp's own words to you, set larger and wider apart than notes and steps.
+    pub fn open(&self) -> bool {
+        self.size > 15.0
+    }
+}
+/// What a table cell says when it is nothing but a result.
+pub fn verdict(cell: &[Run]) -> Option<bool> {
+    let t: String = cell.iter().map(|r| r.text.as_str()).collect();
+    match t.trim().trim_end_matches('\u{fe0f}').to_lowercase().as_str() {
+        "passed" | "pass" | "✓" | "✔" | "✅" => Some(true),
+        "failed" | "fail" | "✗" | "✘" | "❌" => Some(false),
+        _ => None,
+    }
+}
+/// Whether the last paragraph asks you something.
+pub fn asks(text: &str) -> bool {
+    parts(text).last().is_some_and(|p| p.depth == 0 && !p.quote && matches!(&p.kind, Kind::Text(r) if r.last().is_some_and(|r| !r.code && r.text.trim_end().ends_with('?'))))
+}
 pub fn job(runs: &[Run], ink: Ink, look: &Look, width: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
@@ -144,7 +163,7 @@ pub fn job(runs: &[Run], ink: Ink, look: &Look, width: f32) -> LayoutJob {
         job.append(&r.text, lead, TextFormat {
             font_id: FontId::new(if r.code { ink.size * 0.893 } else { ink.size }, family),
             line_height: Some(ink.line),
-            color: if r.link.is_some() { look.token("mdLink") } else if r.code { look.token("mdCode") } else { ink.text },
+            color: if r.link.is_some() { look.token("mdLink") } else if r.code { look.token("mdCode") } else if r.bold && ink.open() && ink.face.is_empty() { look.fg } else { ink.text },
             background: if r.code { look.wash } else { Color32::TRANSPARENT },
             italics: r.slant,
             underline: if r.link.is_some() { Stroke::new(1.0, look.token("mdLink").gamma_multiply(0.6)) } else { Stroke::NONE },
@@ -250,6 +269,12 @@ mod tests {
             Kind::Code(l, b) => format!("{l}:{b}"),
             Kind::Rule => "-".into(),
         }
+    }
+    #[test]
+    fn results_and_questions() {
+        let cell = |t: &str| verdict(&[Run { text: t.into(), ..Run::default() }]);
+        assert_eq!([cell(" Passed "), cell("✅"), cell("failed"), cell("3 passed"), cell("")], [Some(true), Some(true), Some(false), None, None]);
+        assert!(asks("Done.\n\nShall I **commit it?**") && !asks("Why? Because.") && !asks("```\na?\n```") && !asks("- this?"));
     }
     #[test]
     fn reads_what_replies_use() {

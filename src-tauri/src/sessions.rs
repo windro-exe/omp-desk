@@ -3,13 +3,14 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
     fs,
-    io::Read,
+    io::{self, BufRead, Read},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const PREFIX: u64 = 96 * 1024;
+/// How far to look for the first message: omp writes its own setup, over 100 KB of it, before that.
+const PREFIX: u64 = 2 * 1024 * 1024;
 const MAX_TEXT: usize = 60_000;
 
 pub fn omp_home() -> PathBuf {
@@ -54,12 +55,10 @@ fn millis(t: SystemTime) -> u128 {
 }
 
 fn describe(path: &Path, modified: u128, size: u64) -> Option<Value> {
-    let mut head = Vec::new();
-    fs::File::open(path).ok()?.take(PREFIX).read_to_end(&mut head).ok()?;
-    let head = String::from_utf8_lossy(&head);
+    let head = io::BufReader::new(fs::File::open(path).ok()?.take(PREFIX));
     let (mut title, mut header, mut first) = (None, None, None);
-    for line in head.lines() {
-        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+    for line in head.split(b'\n') {
+        let Ok(entry) = serde_json::from_slice::<Value>(&line.ok()?) else { continue };
         match entry["type"].as_str() {
             Some("title") => title = text(&entry["title"]),
             Some("session") => header = Some(entry),
@@ -258,6 +257,17 @@ mod tests {
     }
     fn ids(v: &Value) -> Vec<&str> {
         v["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_new_session_is_named_by_its_first_message() {
+        let f = std::env::temp_dir().join(format!("omp-name-{}.jsonl", std::process::id()));
+        let setup = [json!({"type":"title","title":""}), json!({"type":"session","id":"s","cwd":"c"}), json!({"type":"custom","data":"x".repeat(150_000)})].map(|l| l.to_string()).join("\n");
+        std::fs::write(&f, format!("{setup}\n{}\n", line("fix the login", None))).unwrap();
+        assert_eq!(describe(&f, 0, 150_200).unwrap()["first"], "fix the login");
+        std::fs::write(&f, setup).unwrap();
+        assert!(describe(&f, 0, 150_100).is_none());
+        std::fs::remove_file(f).unwrap();
     }
 
     #[test]

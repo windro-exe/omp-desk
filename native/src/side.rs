@@ -106,22 +106,6 @@ pub fn ago(ms: f64) -> String {
         s => { let days = s / 86400.0; if days < 365.0 { format!("{}mo", (days / 30.4) as u32) } else { format!("{}y", (days / 365.0) as u32) } }
     }
 }
-/// A plate that dissolves into halftone dots at its right end. `c` covers what is under it: its dots overlap.
-fn plate(r: Rect, c: Color32) -> Shape {
-    if r.width() < 100.0 {
-        return Shape::rect_filled(r, 14.0, c);
-    }
-    let end = r.max.x - 150.0;
-    let mut out = vec![Shape::rect_filled(r.with_max_x(end), CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, c)];
-    for i in 0..25 {
-        let k = 1.0 - (i as f32 + 0.5) / 25.0;
-        for j in 0..((r.height() / 6.0).round() as i32) {
-            out.push(Shape::circle_filled(pos2(end + 3.0 + i as f32 * 6.0, r.min.y + 3.0 + j as f32 * 6.0), 4.3 * k.powf(0.7), c));
-        }
-    }
-    Shape::Vec(out)
-}
-
 /// The window: which session is in front, if any, and which page over it.
 pub struct Seen<'a> {
     pub home: bool,
@@ -160,7 +144,7 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
     let mut y = if rail { 138.0 } else { 58.0 };
     let new = Rect::from_min_size(pos2(x, y), vec2(w, 38.0));
     let hit = press(ui, new, "new", "New session");
-    p.with_clip_rect(new).add(plate(new, if hit.hovered() { blend(look.bg, look.accent, 0.3) } else { over(look.bg, look.glow) }));
+    p.with_clip_rect(new).rect_filled(new, 14.0, if hit.hovered() { blend(look.bg, look.accent, 0.3) } else { over(look.bg, look.glow) });
     let turn = ui.ctx().animate_bool_with_time(hit.id.with("turn"), hit.hovered(), if kit.moving { 0.35 } else { 0.0 });
     art::turned(&p, "plus", pos2(if rail { new.center().x } else { 28.0 }, new.center().y), 17.0, look.accent_text, turn * std::f32::consts::FRAC_PI_2);
     if !rail {
@@ -335,7 +319,7 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
         let time = if on < 0.3 || !kit.moving { 0.0 } else { 0.13 };
         let (a, b) = (ctx.animate_value_with_time(Id::unique("hover y"), to.min.y, time), ctx.animate_value_with_time(Id::unique("hover h"), to.height(), time));
         let r = Rect::from_min_size(pos2(to.min.x, a), vec2(to.width(), b));
-        p.with_clip_rect(area.intersect(r)).set(hover, plate(r, over(look.bg, look.wash.gamma_multiply(on))));
+        p.with_clip_rect(area.intersect(r)).set(hover, Shape::rect_filled(r, 14.0, look.wash.gamma_multiply(on)));
     }
     crate::chat::fade(&p, Rect::from_min_max(pos2(area.min.x, area.max.y - 26.0), area.max), if seen.home { Color32::TRANSPARENT } else { look.bg }, true);
     if plates.chosen.is_some() {
@@ -408,7 +392,7 @@ impl Row {
         let name = session_title(s);
         let here = front.is_some_and(|v| v.path.as_ref() == Some(&s.path));
         if here {
-            ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).add(plate(r, look.lift2));
+            ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).rect_filled(r, 14.0, look.lift2);
         }
         let inside = ui.rect_contains_pointer(r);
         let hit = press(ui, if self.rail { r } else { r.with_max_x(r.max.x - 34.0) }, &s.path, &name);
@@ -470,7 +454,7 @@ impl Row {
         let busy = t.busy || v.is_some_and(View::busy);
         let color = if a.is_some() { look.warn } else if busy || done || here { look.accent } else { look.ink2 };
         if here {
-            ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).add(plate(r, look.lift2));
+            ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).rect_filled(r, 14.0, look.lift2);
         }
         let inside = ui.rect_contains_pointer(r);
         if inside {

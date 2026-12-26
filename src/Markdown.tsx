@@ -32,6 +32,14 @@ marked.use({
 			const spot = spotIn(text)
 			return `<code${spot && (spot.kind !== 'path' || /[\\/]|\.\w{1,5}$/.test(spot.name)) ? ' tabindex="0"' : ''}>${escape(text)}</code>`
 		},
+		// A cell that is nothing but a result gets its tick from the style sheet, so copied text stays as it was.
+		tablecell({ text, tokens, header, align }) {
+			const said = text.replace(/[*_\ufe0f]/g, '').trim(), sign = /^[✓✔✅✗✘❌]$/u.test(said)
+			const good = /^(pass(ed)?|[✓✔✅])$/iu.test(said) ? true : /^(fail(ed)?|[✗✘❌])$/iu.test(said) ? false : undefined
+			const cls = header || good === undefined ? '' : ` class="${good ? 'good' : 'bad'}${sign ? ' sign' : ''}"`
+			const tag = header ? 'th' : 'td'
+			return `<${tag}${cls}${align ? ` align="${align}"` : ''}>${sign && cls ? `<span>${said}</span>` : this.parser.parseInline(tokens)}</${tag}>\n`
+		},
 		// Replies are untrusted text: raw HTML is shown, not run.
 		html: ({ text }) => escape(text),
 		// Loading a remote image would let injected text send data out through its address.
@@ -56,6 +64,12 @@ export async function followLink(e: MouseEvent) {
 	const url = a.getAttribute('href') ?? ''
 	if (!/^https?:/.test(url)) return
 	isDesktop ? act(ask('browse', { url })) : window.open(url, '_blank', 'noopener')
+}
+
+/** Whether the last paragraph asks you something. */
+export function asks(text: string) {
+	const last = marked.lexer(text).findLast((t: Token) => t.type !== 'space')
+	return last?.type === 'paragraph' && /\?[*_\s]*$/.test(last.raw)
 }
 
 /** Splits into top-level blocks so a streaming reply only redraws the block being written. */

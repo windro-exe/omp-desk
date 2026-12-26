@@ -551,7 +551,7 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
     let Kind::Assistant { blocks, live, model, usage, error, ms, .. } = &item.kind else { return };
     let look = kit.look;
     let top = ui.cursor().min;
-    let ink = Ink { text: look.fg, size: 14.0, line: 21.0, face: "" };
+    let ink = Ink { text: crate::theme::blend(look.fg, look.ink2, 0.4), size: 15.4, line: 25.4, face: "" };
     for (b, block) in blocks.iter().enumerate() {
         if is_step(Some(block), t.tools, t.thinking) {
             if let Some(list) = run_from(&t.v.convo.items, i, b, t.tools, t.thinking) {
@@ -562,13 +562,16 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
         match block {
             Block::Text(x) if !x.is_empty() => {
                 ui.add_space(10.0);
-                reply(ui, kit, x, 40.0, t.w - 40.0, ink, t.place);
+                let last = crate::pen::reply_to(ui, kit, x, 40.0, t.w - 40.0, ink, t.place);
                 if *live && b + 1 == blocks.len() {
                     // Where the next word will stand.
                     let at = pos2(top.x + 44.0, ui.cursor().min.y + 8.0);
                     let k = 0.75 + 0.25 * (kit.beat() * 5.0).sin();
                     ui.painter().circle_filled(at, 3.8 * k, look.accent);
                     ui.add_space(12.0);
+                } else if !t.v.busy() && i + 1 == t.v.convo.items.len() && b + 1 == blocks.len() && crate::md::asks(x) {
+                    // It is your turn.
+                    art::pi_dots(ui.painter(), pos2(top.x + 1.0, last + ink.line / 2.0 - 7.5), look.accent);
                 }
                 ui.add_space(6.0);
             }

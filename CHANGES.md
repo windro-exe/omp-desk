@@ -2,6 +2,15 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.4 (26 December 2026)
+
+- Replies are easier to read, on the computer and on the phone: larger text, more room, clear headings, blue bullets and numbers, calmer tables.
+- Results in a table carry a dotted tick or cross, and omp's π stands beside a question it is waiting on.
+- A new session is named by your first message right away. It no longer sits in the list as "Untitled".
+- The phone window tests your own address when it opens. If nothing answers there, it says so and shows no code to scan.
+- On the phone, the "Connection lost" message is short and stays in one piece.
+- The sidebar is calmer: New session and the session you are in are plain plates, without the dotted fade.
+
 ## 0.6.3 (26 December 2026)
 
 - Files and folders you name with @ stand out in your messages, on the computer and on the phone.

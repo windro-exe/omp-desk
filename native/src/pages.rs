@@ -493,7 +493,7 @@ impl Sheets {
         let (_, r) = ui.allocate_space(vec2(w, 38.0));
         let bw = wide(ui.painter(), "Save", mid(14.0)) + 32.0;
         let text = self.address.get_or_insert_with(|| address.clone());
-        let res = typed(ui, kit, r.with_max_x(r.max.x - bw - 8.0), Id::unique("address"), text, "https://name.trycloudflare.com", false, false);
+        let res = typed(ui, kit, r.with_max_x(r.max.x - bw - 8.0), Id::unique("address"), text, "https://desk.example.com", false, false);
         let enter = res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if pill(ui, kit, pos2(r.max.x - bw, r.min.y + 1.0), "Save", false, false).clicked() || enter {
             let (h, to, found) = (kit.hand.clone(), text.trim().to_string(), self.found.clone());
@@ -518,6 +518,9 @@ impl Sheets {
             }
         } else {
             let found = *self.found.lock().unwrap();
+            if found.is_none() {
+                look_there(kit.hand, &address, self.found.clone());
+            }
             let text = match found {
                 Some("yes") => "It works: this address reaches your computer.".into(),
                 Some("no") => format!("Nothing answers there. Is the tunnel running, and does it lead to localhost:{port}?"),
@@ -527,9 +530,9 @@ impl Sheets {
             if !text.is_empty() {
                 small(ui, kit, &text);
             }
-            if found != Some("looking") {
+            if matches!(found, Some("yes" | "no")) {
                 let (_, r) = ui.allocate_space(vec2(w, 28.0));
-                if link(ui, kit, r.left_center(), if found.is_some() { "Try again" } else { "Test it" }, look.accent_text).clicked() {
+                if link(ui, kit, r.left_center(), "Try again", look.accent_text).clicked() {
                     look_there(kit.hand, &address, self.found.clone());
                 }
             }
@@ -545,6 +548,11 @@ impl Sheets {
                 self.at = i;
             }
             ui.add_space(16.0);
+        }
+        // A phone that scans a dead address only ever says that it lost the connection.
+        if s(l, "name") == "Your address" && *self.found.lock().unwrap() == Some("no") {
+            words(ui, kit, say("Your address does not answer, so there is no code for it. Save one that works above, or start its tunnel and try again.", sans(14.0), 21.0, look.warn, w), 0.0);
+            return;
         }
         let (_, r) = ui.allocate_space(vec2(w, 216.0));
         let r = Rect::from_center_size(r.center(), Vec2::splat(216.0));

@@ -13,9 +13,6 @@ for (const [name, url] of [['Instrument Sans Variable', sans], ['JetBrains Mono 
 	face.load().catch(() => {}) // the system font takes over
 }
 installEases()
-// An edge that dissolves into halftone dots, for masks: see `.melt` in style.css.
-const melt = Array.from({ length: 30 }, (_, i) => `<circle cx="${i * 6 + 3}" cy="3" r="${(4.3 * (1 - i / 30) ** 0.8).toFixed(2)}"/>`).join('')
-document.documentElement.style.setProperty('--dots', `url('data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="180" height="6">${melt}</svg>`)}')`)
 // Arrow keys walk through a set of options; choosing stays a deliberate press, since some are answers to omp.
 addEventListener('keydown', e => {
 	const at = (e.target as Element).closest?.<HTMLElement>('[role=radio]')

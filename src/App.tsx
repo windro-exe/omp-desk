@@ -78,7 +78,7 @@ function Handle(p: { pref: 'sidebarWidth' | 'drawerWidth'; side: 1 | -1; min: nu
 	return <div class="grip" classList={{ left: p.side === 1, held: held() }} role="separator" aria-orientation="vertical" aria-label="Resize" aria-valuenow={prefs[p.pref]} tabindex="0" onPointerDown={down} onKeyDown={e => /^Arrow(Left|Right)$/.test(e.key) && put(prefs[p.pref] + (e.key === 'ArrowRight' ? 16 : -16) * p.side)} />
 }
 
-const LINK: Record<string, string> = { connecting: 'Connecting…', lost: 'Connection lost. Trying again…', refused: 'This device is no longer paired.' }
+const LINK: Record<string, [string, string?]> = { connecting: ['Connecting…'], lost: ['Connection lost', 'Trying again…'], refused: ['No longer paired'] }
 const WIDTH = { narrow: '640px', medium: '816px', wide: '980px', full: '100%' }
 const ROOM = { compact: 0.72, comfortable: 1, roomy: 1.34 }
 
@@ -166,12 +166,12 @@ export function App() {
 							<Show when={state.link === 'open'} fallback={
 								<p class="banner" role="status">
 									<Icon name="wifi-off" size={14} />
-									{LINK[state.link]}
+									<span>{LINK[state.link]?.[0]}<Show when={LINK[state.link]?.[1]}>{t => <small>{t()}</small>}</Show></span>
 									<Show when={state.link === 'refused' && !isDesktop}>
 										<button type="button" class="link" onClick={leave}>Pair again</button>
 									</Show>
 									<Show when={state.link === 'lost' && !isDesktop}>
-										<button type="button" class="link" onClick={() => setOverlay('hosts')}>Other computer</button>
+										<button type="button" class="link" aria-label="Switch to another computer" onClick={() => setOverlay('hosts')}>Switch</button>
 									</Show>
 								</p>
 							}>

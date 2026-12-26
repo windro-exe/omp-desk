@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
 import type { Block, Item } from './convo'
 import { Island, Swarm } from './line'
-import { Markdown } from './Markdown'
+import { asks, Markdown } from './Markdown'
 import { Marks } from './Margin'
 import { Magic, Station, Thought } from './parts'
 import { copying, offer, quote, selecting, wordsOf } from './Names'
@@ -88,9 +88,11 @@ function AssistantMessage(p: { v: View; item: Extract<Item, { k: 'assistant' }>;
 	const run = (i: number) => runFrom(p.v.items, p.at, i)
 	/** All of it may be steps that an earlier message already gathers. */
 	const bare = () => !p.item.error && p.item.blocks.length > 0 && p.item.blocks.every((b, i) => isStep(b) && !run(i))
+	/** It ended with a question, and nothing came after it. */
+	const waits = createMemo(() => p.at === p.v.items.length - 1 && !p.item.live && !busy(p.v) && p.item.blocks.at(-1)?.t === 'text' && asks((p.item.blocks.at(-1) as any).text))
 	return (
 		<Show when={!bare()}>
-		<article class="assistant" classList={{ live: p.item.live }} ref={el => offer(el, () => (text().trim() ? [copying('Copy reply', wordsOf(el)), copying('Copy as Markdown', text()), quote(p.v, text()), selecting(el)] : []))}>
+		<article class="assistant" classList={{ live: p.item.live, asks: waits() }} ref={el => offer(el, () => (text().trim() ? [copying('Copy reply', wordsOf(el)), copying('Copy as Markdown', text()), quote(p.v, text()), selecting(el)] : []))}>
 			<Index each={p.item.blocks}>
 				{(b, i) => (
 					<Switch>

@@ -79,7 +79,9 @@ mark { background: none; color: var(--accent-text); font-weight: 540; }
 .window-controls button:hover { background: var(--wash); color: var(--fg); }
 .window-controls .close:hover { background: #c42b1c; color: #fff; }
 .window-controls svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
-.banner { display: flex; align-items: center; gap: 8px; padding: 6px 16px; border-radius: 99px; background: var(--lift2); }
+.banner { display: flex; align-items: center; gap: 12px; padding: 6px 16px; border-radius: 99px; background: var(--lift2); white-space: nowrap; }
+.banner small { display: block; line-height: 1.3; color: var(--ink2); }
+.banner > .link { min-height: 40px; padding: 0 4px; margin-left: 4px; }
 .banner > .icon { color: var(--warning); }
 .scrim { position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / .42); animation: fade .25s; }
 
@@ -181,8 +183,6 @@ textarea { resize: vertical; display: block; }
 .new kbd { margin-left: auto; font-weight: 430; }
 .side .find { flex: none; }
 .side-list { position: relative; flex: 1; min-height: 0; overflow: hidden auto; padding: 4px 4px 20px 0; mask: linear-gradient(transparent, #000 10px, #000 calc(100% - 26px), transparent); scrollbar-width: none; }
-/* A plate that dissolves into halftone dots at its right end. */
-:is(.live, .row).here::before, .hover-plate, .new::before { -webkit-mask: var(--dots) right / 180px 6px repeat-y, linear-gradient(#000 0 0) left / calc(100% - 179px) 100% no-repeat; mask: var(--dots) right / 180px 6px repeat-y, linear-gradient(#000 0 0) left / calc(100% - 179px) 100% no-repeat; }
 :is(.live, .row).here::before, .new::before { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: 14px; background: var(--lift2); }
 .hover-plate { position: absolute; z-index: 0; left: 0; right: 4px; top: 0; border-radius: 14px; background: var(--wash); opacity: 0; pointer-events: none; transition: opacity .2s; }
 .lives { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
@@ -239,7 +239,6 @@ textarea { resize: vertical; display: block; }
 .rail .group { margin-top: 8px; padding-top: 8px; box-shadow: 0 -1px var(--hair); }
 .rail .side-list { padding-right: 0; }
 .rail .hover-plate { right: 0; }
-.rail :is(.live, .row).here::before, .rail .hover-plate, .rail .new::before { -webkit-mask: none; mask: none; }
 .rail .side-dock { flex-direction: column; align-items: center; padding: 4px 0; }
 .carried { position: fixed; left: 0; top: 0; z-index: 50; display: flex; align-items: center; gap: 8px; margin: -24px 0 0 -20px; padding: 6px 16px 6px 8px; border-radius: 99px; background: var(--lift2); box-shadow: var(--shade); pointer-events: none; font-weight: 540; max-width: 280px; }
 .carried span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -594,7 +593,7 @@ article:hover > .actions, .actions:focus-within, .aside .actions, [data-row]:las
 .user > .actions { position: absolute; right: 100%; bottom: 4px; padding-right: 4px; }
 .assistant > .actions { padding-left: 34px; }
 /* Work reads as one path of dots; what omp says stands beside it. */
-.assistant > .md { padding: 10px 0 6px 40px; font-size: 1.1rem; line-height: 1.62; }
+.assistant > .md { padding: 10px 0 6px 40px; font-size: 1.12rem; line-height: 1.63; }
 .assistant.live > .md:last-child > .md-block:last-child > :last-child::after { content: ''; display: inline-block; width: .5em; height: .5em; margin-left: .3em; border-radius: 1em; background: var(--accent); }
 .tool { position: relative; padding-left: 40px; min-width: 0; }
 .tool::before { content: ''; position: absolute; left: 13px; top: 0; bottom: 0; width: 1px; background: var(--hair); }
@@ -754,6 +753,28 @@ details.fold { padding-left: 6px; }
 .md table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.929rem; }
 .md :is(th, td) { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--hair); text-align: left; vertical-align: top; overflow-wrap: break-word; }
 .md th { font-weight: 560; color: var(--ink2); }
+/* omp's own words to you: larger and wider apart than notes and steps */
+.assistant > .md { color: color-mix(in oklab, var(--fg), var(--ink2) 40%); }
+.assistant > .md .md-block > * + * { margin-top: .95em; }
+.assistant > .md .md-block:not(:empty) + .md-block:not(:empty) { margin-top: .95em; }
+.assistant > .md .md-block:not(:empty) + .md-block:not(:empty):has(> :is(h1, h2, h3, h4)) { margin-top: 1.8em; }
+.assistant > .md .md-block:not(:empty):has(> :is(h1, h2, h3, h4)) + .md-block:not(:empty) { margin-top: .6em; }
+.assistant > .md :is(b, strong, th) { color: var(--fg); }
+.assistant > .md h1 { font-size: 1.34em; } .assistant > .md h2 { font-size: 1.24em; } .assistant > .md :is(h3, h4) { font-size: 1.16em; }
+.assistant > .md :is(ul, ol) { gap: .6em; }
+.assistant > .md li::marker { color: var(--accent-text); }
+.assistant > .md table { font-size: .935em; }
+.assistant > .md :is(th, td) { padding: 9px 16px 9px 0; }
+.assistant > .md .code pre { font-size: .87em; line-height: 1.67; }
+.md td:is(.good, .bad) { white-space: nowrap; color: var(--success); }
+.md td.bad { color: var(--error); }
+.assistant > .md td:is(.good, .bad) :is(b, strong) { color: inherit; font-weight: inherit; }
+.md td:is(.good, .bad)::before { content: ''; display: inline-block; width: 13px; height: 11px; margin-right: 7px; vertical-align: -.05em; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16'%3E%3Ccircle cx='18' cy='2' r='1.9'/%3E%3Ccircle cx='14' cy='6' r='1.9'/%3E%3Ccircle cx='2' cy='10' r='1.9'/%3E%3Ccircle cx='10' cy='10' r='1.9'/%3E%3Ccircle cx='6' cy='14' r='1.9'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16'%3E%3Ccircle cx='18' cy='2' r='1.9'/%3E%3Ccircle cx='14' cy='6' r='1.9'/%3E%3Ccircle cx='2' cy='10' r='1.9'/%3E%3Ccircle cx='10' cy='10' r='1.9'/%3E%3Ccircle cx='6' cy='14' r='1.9'/%3E%3C/svg%3E") center / contain no-repeat; }
+.md td.bad::before { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='2' cy='2' r='1.9'/%3E%3Ccircle cx='14' cy='2' r='1.9'/%3E%3Ccircle cx='6' cy='6' r='1.9'/%3E%3Ccircle cx='10' cy='6' r='1.9'/%3E%3Ccircle cx='6' cy='10' r='1.9'/%3E%3Ccircle cx='10' cy='10' r='1.9'/%3E%3Ccircle cx='2' cy='14' r='1.9'/%3E%3Ccircle cx='14' cy='14' r='1.9'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='2' cy='2' r='1.9'/%3E%3Ccircle cx='14' cy='2' r='1.9'/%3E%3Ccircle cx='6' cy='6' r='1.9'/%3E%3Ccircle cx='10' cy='6' r='1.9'/%3E%3Ccircle cx='6' cy='10' r='1.9'/%3E%3Ccircle cx='10' cy='10' r='1.9'/%3E%3Ccircle cx='2' cy='14' r='1.9'/%3E%3Ccircle cx='14' cy='14' r='1.9'/%3E%3C/svg%3E") center / contain no-repeat; }
+.md td.sign span { position: absolute; opacity: 0; }
+/* it is your turn */
+.assistant.asks > .md:last-of-type > .md-block:last-child { position: relative; }
+.assistant.asks > .md:last-of-type > .md-block:last-child::before { content: ''; position: absolute; left: -39px; top: .35em; width: 24px; height: 17px; background: var(--accent); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 20'%3E%3Ccircle cx='2' cy='2' r='1.6'/%3E%3Ccircle cx='6' cy='2' r='1.6'/%3E%3Ccircle cx='10' cy='2' r='1.6'/%3E%3Ccircle cx='14' cy='2' r='1.6'/%3E%3Ccircle cx='18' cy='2' r='1.6'/%3E%3Ccircle cx='22' cy='2' r='1.6'/%3E%3Ccircle cx='26' cy='2' r='1.6'/%3E%3Ccircle cx='6' cy='6' r='1.6'/%3E%3Ccircle cx='18' cy='6' r='1.6'/%3E%3Ccircle cx='6' cy='10' r='1.6'/%3E%3Ccircle cx='18' cy='10' r='1.6'/%3E%3Ccircle cx='6' cy='14' r='1.6'/%3E%3Ccircle cx='18' cy='14' r='1.6'/%3E%3Ccircle cx='6' cy='18' r='1.6'/%3E%3Ccircle cx='18' cy='18' r='1.6'/%3E%3Ccircle cx='22' cy='18' r='1.6'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 20'%3E%3Ccircle cx='2' cy='2' r='1.6'/%3E%3Ccircle cx='6' cy='2' r='1.6'/%3E%3Ccircle cx='10' cy='2' r='1.6'/%3E%3Ccircle cx='14' cy='2' r='1.6'/%3E%3Ccircle cx='18' cy='2' r='1.6'/%3E%3Ccircle cx='22' cy='2' r='1.6'/%3E%3Ccircle cx='26' cy='2' r='1.6'/%3E%3Ccircle cx='6' cy='6' r='1.6'/%3E%3Ccircle cx='18' cy='6' r='1.6'/%3E%3Ccircle cx='6' cy='10' r='1.6'/%3E%3Ccircle cx='18' cy='10' r='1.6'/%3E%3Ccircle cx='6' cy='14' r='1.6'/%3E%3Ccircle cx='18' cy='14' r='1.6'/%3E%3Ccircle cx='6' cy='18' r='1.6'/%3E%3Ccircle cx='18' cy='18' r='1.6'/%3E%3Ccircle cx='22' cy='18' r='1.6'/%3E%3C/svg%3E") center / contain no-repeat; }
 .code { overflow: hidden; }
 .code figcaption { display: flex; justify-content: space-between; min-height: 28px; align-items: center; color: var(--ink3); font: 430 .875rem var(--mono); }
 .code button { font-family: var(--sans); color: var(--ink3); }
@@ -1548,6 +1569,8 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 	.column { padding-inline: 16px; }
 	.dock { padding-inline: 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
 	.assistant > .md, .note.quiet { padding-left: 0; }
+	.assistant.asks > .md:last-of-type > .md-block:last-child { padding-left: 36px; }
+	.assistant.asks > .md:last-of-type > .md-block:last-child::before { left: 0; }
 	.assistant > .actions { padding-left: 0; margin-left: -8px; }
 	.tool { padding-left: 0; }
 	.tool::before { display: none; }
