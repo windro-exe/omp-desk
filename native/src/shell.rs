@@ -27,8 +27,9 @@ impl App {
         #[cfg(windows)]
         {
             use tauri_winrt_notification::Toast;
-            // shortcut: without an installer Windows knows no app of ours, so the message comes under PowerShell's name. Register one with an installer.
-            let _ = Toast::new(Toast::POWERSHELL_APP_ID).title(title).text1(body).show();
+            // Windows knows the app by name once it is installed; until then the message comes under PowerShell's.
+            let id = if crate::install::here() { crate::install::ID } else { Toast::POWERSHELL_APP_ID };
+            let _ = Toast::new(id).title(title).text1(body).show();
         }
         #[cfg(not(windows))]
         let _ = (title, body);

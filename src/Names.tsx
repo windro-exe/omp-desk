@@ -1,6 +1,7 @@
 // Files, folders, commands and local addresses in a conversation: pointing at one underlines it, a click shows what can be done with it.
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { askText, see, setPanel } from './panel'
+import { download } from './save'
 import { command, pathIn, spotAt, spotIn, type Spot } from './spot'
 import { act, ask, copyPath, isDesktop, nameOf, newSession, setEditorText, state, toast, type View } from './store'
 import { copyText, mention, MenuAt, placeAt, type Choice } from './ui'
@@ -82,6 +83,7 @@ function choices({ v, spot }: Hit, f?: Found | null): Choice[] {
 	return [
 		isDesktop && { label: `Open in ${state.explorer}`, icon: 'folder-open', hint: 'Ctrl click', run: () => reveal(f.path) },
 		isDesktop && f.opens && { label: 'Open file', icon: 'external-link', run: () => act(ask('open-file', { path: f.path })) },
+		!isDesktop && !f.dir && { label: 'Download', icon: 'download', run: () => act(download(f.path)) },
 		{ label: 'View here', icon: 'eye', hint: spot.line ? `line ${spot.line}` : undefined, run: () => (setPanel('files'), see({ path: f.path, dir: f.dir, line: spot.line })) },
 		isDesktop && changed && { label: 'See changes', icon: 'file-diff', run: () => (setPanel('changes'), see({ path: f.path, dir: false })) },
 		isDesktop && f.dir && { label: 'Open terminal here', icon: 'terminal', run: () => act(ask('console', { cwd: f.path })) },
@@ -158,7 +160,7 @@ export function Names() {
 		const h = under(el, 0, 0)
 		if (!h) return
 		const r = el.getBoundingClientRect()
-		real(h).then(yes => (yes ? show(h, r.left, r.bottom + 4) : toast('This is not on the computer', 'info')))
+		real(h).then(yes => void (yes ? show(h, r.left, r.bottom + 4) : toast('This is not on the computer', 'info')))
 	}
 	const all = [['pointermove', move], ['click', click], ['contextmenu', context], ['keydown', key], ['scroll', leave]] as [string, EventListener][]
 	for (const [name, f] of all) document.addEventListener(name, f, true)

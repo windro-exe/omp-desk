@@ -14,7 +14,11 @@ mod desk;
 mod drive;
 mod fonts;
 mod form;
+#[cfg(windows)]
+mod hold;
 mod html;
+#[cfg(windows)]
+mod install;
 mod land;
 mod map;
 mod md;
@@ -26,6 +30,8 @@ mod providers;
 mod read;
 mod sample;
 mod settings;
+#[cfg(windows)]
+mod setup;
 mod shell;
 mod side;
 mod spot;
@@ -95,6 +101,10 @@ struct App {
     changed: Option<Instant>,
     #[cfg(debug_assertions)]
     drive: Option<drive::Drive>,
+    /// The first steps, or the last one.
+    setup: Option<setup::Setup>,
+    /// Only the setup so far: another omp desk may be running beside it.
+    guest: bool,
 }
 
 /// What one conversation on screen keeps for itself.
@@ -111,16 +121,17 @@ fn rgb(c: Color32) -> [f32; 3] {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext, rt: &tokio::runtime::Runtime) -> Self {
+    fn new(cc: &eframe::CreationContext, rt: &tokio::runtime::Runtime, step: Option<setup::Step>) -> Self {
         let app = shell::App::default();
         let host = rt.block_on(host::Host::start(app.clone()));
         let prefs = prefs::Prefs::load();
         let ctx = cc.egui_ctx.clone();
         let hand = Hand::new(host, rt.handle().clone(), prefs.clone(), move || ctx.request_repaint_after(Duration::from_millis(30)));
-        #[cfg(windows)]
-        tray::start({ let ctx = cc.egui_ctx.clone(); move || ctx.request_repaint() });
-        if update::start(&cc.egui_ctx) {
-            hand.with(|d| d.toast(format!("Updated to {}", update::VERSION), Level::Info));
+        hold::start(cc);
+        // The window that puts the app in or takes it out must not be taken for the app.
+        let guest = matches!(step, Some(setup::Step::App | setup::Step::Bye));
+        if !guest {
+            hand.with(|d| begin(&cc.egui_ctx, d));
         }
         let look = theme::look(&prefs.theme, &prefs.accent, &[]);
         dress(&cc.egui_ctx, &look);
@@ -131,6 +142,8 @@ impl App {
             split: None, other: Default::default(), cross: Default::default(), ended: Default::default(), wide: 0.0, providers: false, page: "", home: true, saved: prefs, changed: None,
             #[cfg(debug_assertions)]
             drive: drive::Drive::new(),
+            setup: step.map(|s| setup::Setup::new(s, &cc.egui_ctx)),
+            guest,
         }
     }
     /// Everything the app can do by a key or from the palette.
@@ -149,6 +162,12 @@ impl App {
             "skills" => {
                 self.kept.shelf = "skills";
                 self.page = "plugins";
+            }
+            "install" => {
+                self.go_home(ctx, d);
+                self.home = true;
+                self.start.sky.lock().unwrap().open();
+                self.setup = Some(setup::Setup::new(setup::Step::App, ctx));
             }
             "updates" => {
                 self.settings.place = "updates".into();
@@ -189,6 +208,42 @@ impl App {
             "smaller" => d.prefs.size = (d.prefs.size - 1.0).max(11.0),
             _ => {}
         }
+    }
+    /// The window while the first steps are on. True once they are over.
+    fn set_up(&mut self, ui: &mut Ui, s: &mut setup::Setup, d: &mut Desk, now: f64, front: bool, held: bool) -> bool {
+        let ctx = ui.ctx().clone();
+        let window = ctx.content_rect();
+        ui.painter().rect_filled(window, 0.0, self.look.bg);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        hold::strip(ui, window, self.kept.menu.is_some());
+        let (hand, look) = (self.hand.clone(), self.look.clone());
+        let mut kit = Kit { look: &look, now, moving: !held && d.prefs.moving(), hand: &hand, kept: &mut self.kept, later: vec![], alive: true };
+        let over = s.show(ui, &mut kit, d, &mut self.start, window);
+        toasts(ui, &mut kit, d, window);
+        menus(ui, &mut kit, window);
+        frame(ui, &kit, window);
+        for f in kit.later {
+            f(&hand, d, &mut self.kept);
+        }
+        // It runs from where it is after all.
+        if self.guest && s.step == setup::Step::Omp {
+            self.guest = false;
+            if tray::first() {
+                begin(&ctx, d);
+            } else {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+        if let Some(t) = self.kept.clip.take() {
+            ctx.copy_text(t);
+        }
+        if !held {
+            ctx.request_repaint_after(Duration::from_millis(if front { 18 } else { 60 }));
+        }
+        if over {
+            self.start.since = now;
+        }
+        over
     }
     fn go_home(&mut self, ctx: &Context, d: &mut Desk) {
         if self.page.is_empty() && d.now().is_some() && d.prefs.moving() {
@@ -238,6 +293,10 @@ impl eframe::App for App {
         if now != self.saved {
             let _ = now.save();
         }
+        install::stop();
+        if self.setup.as_ref().is_some_and(|s| s.step == setup::Step::Gone) {
+            install::last();
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -260,6 +319,8 @@ impl eframe::App for App {
                 // A phone or a running task still needs omp: only the window goes.
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            } else if tray::up() && tray::HIDE.swap(false, Ordering::Relaxed) {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             } else if tray::SHOW.swap(false, Ordering::Relaxed) {
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -273,9 +334,11 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let (now, front) = ctx.input(|i| (i.time, i.focused));
         // Windows says when the screen is ready for the next picture. NVIDIA's own wait (`vsync`) now and then spins a whole processor core.
+        // Not while Windows moves the window: it does that on this same thread, and every wait would be a step behind the hand.
+        let held = hold::held();
         #[cfg(windows)]
-        unsafe {
-            windows_sys::Win32::Graphics::Dwm::DwmFlush();
+        if !held {
+            unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() };
         }
         let state = self.hand.desk.clone();
         let mut d = state.lock().unwrap();
@@ -297,6 +360,12 @@ impl eframe::App for App {
         if (ctx.zoom_factor() - zoom).abs() > 0.001 {
             ctx.set_zoom_factor(zoom);
         }
+        if let Some(mut s) = self.setup.take() {
+            if !self.set_up(ui, &mut s, &mut d, now, front, held) {
+                self.setup = Some(s);
+            }
+            return;
+        }
         if let Some((view, text, join)) = d.editor.take() {
             let t = self.kept.drafts.entry(view).or_default();
             *t = match join {
@@ -317,14 +386,8 @@ impl eframe::App for App {
         let window = ctx.content_rect();
         ui.painter().rect_filled(window, 0.0, self.look.bg);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        // What is free of buttons at the top moves the window; whatever is drawn later lies over this.
-        let strip = ui.interact(window.with_max_y(44.0), Id::unique("strip"), Sense::click_and_drag());
-        if strip.double_clicked() {
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(!ctx.input(|i| i.viewport().maximized.unwrap_or(false))));
-        } else if strip.drag_started() {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
-        let moving = front && d.prefs.moving();
+        hold::strip(ui, window, self.kept.menu.is_some());
+        let moving = front && !held && d.prefs.moving();
         // An open dialog has the keys to itself.
         let front = front && self.kept.sheet.is_none();
         let rail = !d.prefs.sidebar || window.width() < 900.0;
@@ -877,37 +940,40 @@ fn frame(ui: &mut Ui, kit: &Kit, window: Rect) {
         }
     }
     if let Some(q) = ctx.input(|i| i.pointer.hover_pos()).filter(|_| !full) {
-        use ResizeDirection as D;
-        let (l, r, t, b) = (q.x < 5.0, q.x > window.max.x - 5.0, q.y < 5.0, q.y > window.max.y - 5.0);
-        let to = match (l, r, t, b) {
-            (true, _, true, _) => (D::NorthWest, CursorIcon::ResizeNwSe),
-            (_, true, _, true) => (D::SouthEast, CursorIcon::ResizeNwSe),
-            (true, _, _, true) => (D::SouthWest, CursorIcon::ResizeNeSw),
-            (_, true, true, _) => (D::NorthEast, CursorIcon::ResizeNeSw),
-            (true, ..) => (D::West, CursorIcon::ResizeHorizontal),
-            (_, true, ..) => (D::East, CursorIcon::ResizeHorizontal),
-            (_, _, true, _) => (D::North, CursorIcon::ResizeVertical),
-            (_, _, _, true) => (D::South, CursorIcon::ResizeVertical),
-            _ => return,
-        };
-        ctx.set_cursor_icon(to.1);
-        if ctx.input(|i| i.pointer.primary_pressed()) {
-            ctx.send_viewport_cmd(ViewportCommand::BeginResize(to.0));
-        }
+        hold::edges(&ctx, window, q);
     }
 }
 
+/// This is the running omp desk from here on: its icon by the clock, and looking for updates.
+fn begin(ctx: &Context, d: &mut Desk) {
+    install::started();
+    tray::start({ let ctx = ctx.clone(); move || ctx.request_repaint() });
+    if update::start(ctx) {
+        d.toast(format!("Updated to {}", update::VERSION), Level::Info);
+    }
+}
 fn main() -> eframe::Result {
     if update::first() {
         return Ok(());
     }
-    #[cfg(windows)]
-    if !tray::first() {
-        return Ok(());
-    }
+    let args: Vec<String> = std::env::args().collect();
+    let has = |a: &str| args.iter().position(|x| x == a);
+    let step = if has("--uninstall").is_some() && install::here() {
+        Some(setup::Step::Bye)
+    } else {
+        let step = setup::due(&prefs::Prefs::load());
+        if step != Some(setup::Step::App) && !tray::first() {
+            return Ok(());
+        }
+        step
+    };
+    tray::HIDE.store(has("--hidden").is_some() && step.is_none(), Ordering::Relaxed);
+    // The installed app takes over where the setup's window stood.
+    let at: Vec<f32> = has("--at").and_then(|i| args.get(i + 1)).map(|t| t.split(' ').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
+    let place = |v: ViewportBuilder| match at[..] { [x, y, w, h] => v.with_position([x, y]).with_inner_size([w, h]), _ => v };
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("the system gives threads");
     let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default().with_title("omp").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../src-tauri/icons/128x128.png")).expect("our own picture")).with_decorations(false).with_inner_size([1320.0, 860.0]).with_min_inner_size([760.0, 520.0]),
+        viewport: place(ViewportBuilder::default().with_title("omp").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../src-tauri/icons/128x128.png")).expect("our own picture")).with_decorations(false).with_inner_size([1320.0, 860.0]).with_min_inner_size([760.0, 520.0])),
         renderer: eframe::Renderer::Glow,
         glow_options: eframe::egui_glow::GlowConfiguration { vsync: cfg!(not(windows)), ..Default::default() },
         // The map hides what lies behind a mountain.
@@ -915,7 +981,7 @@ fn main() -> eframe::Result {
         persist_window: false,
         ..Default::default()
     };
-    let r = eframe::run_native("omp-desk-native", options, Box::new(|cc| Ok(Box::new(App::new(cc, &rt)))));
+    let r = eframe::run_native("omp-desk-native", options, Box::new(|cc| Ok(Box::new(App::new(cc, &rt, step)))));
     #[cfg(windows)]
     tray::end();
     r

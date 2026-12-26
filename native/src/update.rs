@@ -56,7 +56,7 @@ fn from() -> String {
     FROM.into()
 }
 /// Windows brings a program that fetches; it knows the system's certificates and proxies.
-fn curl() -> Command {
+pub fn curl() -> Command {
     let mut c = Command::new(PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\curl.exe"));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
@@ -378,6 +378,13 @@ pub fn page(ui: &mut Ui, kit: &mut Kit, d: &crate::desk::Desk, w: f32) {
         let r = Rect::from_min_size(top, vec2(col, c.min_rect().height() + 40.0));
         ui.painter().set(back, epaint::RectShape::filled(r, 20.0, look.lift));
         ui.allocate_space(vec2(w, r.height()));
+    }
+    if !crate::install::here() {
+        let t = "Install omp desk on this computer";
+        let (_, h) = ui.allocate_space(vec2(w, 44.0));
+        if link(ui, kit, pos2(mid_x - wide(ui.painter(), t, sans(14.0)) / 2.0, h.center().y), t, look.accent_text).clicked() {
+            kit.kept.act = Some("install");
+        }
     }
     let (_, h) = ui.allocate_space(vec2(w, 44.0));
     ui.painter().text(pos2(mid_x, h.center().y), Align2::CENTER_CENTER, "Looked for at GitHub and checked before use.", sans(12.6), look.ink3);

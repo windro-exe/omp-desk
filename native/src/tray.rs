@@ -7,6 +7,9 @@ use windows_sys::Win32::{
 };
 
 /// What was asked for by the icon or a second start; the window takes it when it next wakes.
+/// Started with Windows: only the icon, until it is pressed. eframe shows every window with its first picture, so it is
+/// hidden right after.
+pub static HIDE: AtomicBool = AtomicBool::new(false);
 pub static SHOW: AtomicBool = AtomicBool::new(false);
 pub static QUIT: AtomicBool = AtomicBool::new(false);
 static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -14,6 +17,7 @@ static OURS: AtomicUsize = AtomicUsize::new(0);
 static AGAIN: AtomicU32 = AtomicU32::new(0);
 const CALL: u32 = WM_APP + 1;
 const COME: u32 = WM_APP + 2;
+const LEAVE: u32 = WM_APP + 3;
 
 fn wide(t: &str) -> Vec<u16> {
     t.encode_utf16().chain([0]).collect()
@@ -47,6 +51,31 @@ pub fn first() -> bool {
         false
     }
 }
+/// The window of another start of the app on this profile.
+fn other() -> Option<HWND> {
+    // SAFETY: the text ends in a zero and lives until the call returns.
+    unsafe {
+        let w = FindWindowW(name().as_ptr(), std::ptr::null());
+        let mut pid = 0;
+        GetWindowThreadProcessId(w, &mut pid);
+        (!w.is_null() && pid != std::process::id()).then_some(w)
+    }
+}
+pub fn running() -> bool {
+    other().is_some()
+}
+/// Asks the running app to end, and waits for it. True once there is none.
+pub fn leave() -> bool {
+    for i in 0..80 {
+        let Some(w) = other() else { return true };
+        if i == 0 {
+            // SAFETY: a window that has just gone takes no message.
+            unsafe { PostMessageW(w, LEAVE, 0, 0) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
 fn icon(w: HWND, what: NOTIFY_ICON_MESSAGE) {
     // SAFETY: the structure is all numbers and arrays, for which zero is fine, and its size is given.
     unsafe {
@@ -71,6 +100,7 @@ fn ask(what: &AtomicBool) {
 unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
     match m {
         COME => ask(&SHOW),
+        LEAVE => ask(&QUIT),
         CALL if b as u32 == WM_LBUTTONDBLCLK => ask(&SHOW),
         CALL if b as u32 == WM_RBUTTONUP => {
             // SAFETY: the menu is made, shown and thrown away here, on the thread its window belongs to.

@@ -62,13 +62,16 @@ export const [state, set] = createStore<State>({
 	link: 'connecting', home: '', sep: '/', explorer: '', omp: '', tabs: [], sessions: [], sessionsLoaded: false, views: {}, current: '', settings: null, themes: 0,
 })
 
-export type Toast = { id: number; level: string; text: string }
+export type Toast = { id: number; level: string; text: string | (() => string); run?: () => void }
 export const [toasts, setToasts] = createSignal<Toast[]>([])
 let toastId = 0
-export function toast(text: string, level = 'error') {
+/** `run` is what a tap on it does. Gives back what takes it away; one that stays waits for that. */
+export function toast(text: Toast['text'], level = 'error', { run, stays }: { run?: () => void; stays?: boolean } = {}) {
 	const id = ++toastId
-	setToasts(t => [...t.slice(-3), { id, level, text }])
-	setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), level === 'error' ? 8000 : 4000)
+	const away = () => void setToasts(t => t.filter(x => x.id !== id))
+	setToasts(t => [...t.slice(-3), { id, level, text, run }])
+	if (!stays) setTimeout(away, level === 'error' || run ? 8000 : 4000)
+	return away
 }
 /** Runs a user action; a failure becomes a toast instead of vanishing. */
 export const act = <T>(p: Promise<T>) => p.catch(e => void toast(e.message))

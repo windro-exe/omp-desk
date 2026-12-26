@@ -123,6 +123,17 @@ struct Speck {
     life: f32,
 }
 
+/// Draws it over the whole window, under everything that comes later.
+pub fn show(ui: &eframe::egui::Ui, sky: &std::sync::Arc<std::sync::Mutex<Sky>>, window: Rect) {
+    let (sky, dpr) = (sky.clone(), ui.ctx().pixels_per_point());
+    ui.painter().add(eframe::egui::PaintCallback {
+        rect: window,
+        callback: std::sync::Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| {
+            let v = info.viewport_in_pixels();
+            sky.lock().unwrap().paint(painter.gl(), [v.left_px, v.from_bottom_px, v.width_px, v.height_px], dpr);
+        })),
+    });
+}
 /// What the start screen shows right now; everything in points.
 pub struct Scene<'a> {
     pub window: Rect,
@@ -138,6 +149,8 @@ pub struct Scene<'a> {
 pub struct Sky {
     gpu: Option<Gpu>,
     pub colours: [[f32; 3]; 3],
+    /// How much of the letter is there, 0 to 1. Only the installer has less than all of it.
+    pub level: f32,
     size: (f32, f32),
     side: f32,
     letter: [f32; 3],
@@ -170,7 +183,7 @@ const NOWHERE: Pos2 = Pos2::new(-999.0, -999.0);
 impl Sky {
     pub fn new(colours: [[f32; 3]; 3]) -> Self {
         Self {
-            gpu: None, colours, size: (0.0, 0.0), side: 0.0, letter: [0.0, 0.0, 100.0], calm: [0.0; 4], t: 37.0, hz: 0.0, orbit: 0.0, made: false, left: false,
+            gpu: None, colours, level: 1.0, size: (0.0, 0.0), side: 0.0, letter: [0.0, 0.0, 100.0], calm: [0.0; 4], t: 37.0, hz: 0.0, orbit: 0.0, made: false, left: false,
             show: 0.0, still: 0.0, chart: 0.0, tower: 0.0, glow: 0.5, tilt: 1.0, ink: 0.0, rings: [0.0; 24], slot: 0,
             ships: [Ship { side: -1.0, ..Default::default() }; 5], boats: [0.0; 20], specks: vec![], mouse: (NOWHERE, -99.0), trail: VecDeque::new(), pen: NOWHERE, seed: 0x9e37_79b9,
         }
@@ -343,7 +356,7 @@ impl Sky {
             gl.use_program(Some(g.pic.0));
             let p = &g.pic;
             p.f(gl, "size", &covered);
-            for (k, v) in [("side", self.side), ("cell", cell), ("t", self.t), ("hz", self.hz + fall), ("moon", (1.0 - self.tilt * 1.4).max(0.0)), ("still", self.still), ("chart", self.chart), ("tower", self.tower), ("glow", self.glow)] {
+            for (k, v) in [("side", self.side), ("cell", cell), ("t", self.t), ("hz", self.hz + fall), ("moon", (1.0 - self.tilt * 1.4).max(0.0) * (0.12 + 0.88 * self.level)), ("still", self.still), ("chart", self.chart), ("tower", self.tower), ("glow", self.glow)] {
                 p.f(gl, k, &[v]);
             }
             p.f(gl, "letterAt", &[lx, ly + fall, ls]);
@@ -392,7 +405,7 @@ impl Sky {
                 d.f(gl, k, &c);
             }
             d.f(gl, "size", &[view[2] as f32, view[3] as f32]);
-            for (k, v) in [("dpr", dpr), ("wave", self.t), ("strength", 1.0), ("light", 0.0), ("land", self.ink)] {
+            for (k, v) in [("dpr", dpr), ("wave", self.t), ("strength", 1.0), ("light", 0.0), ("land", self.ink), ("empty", 1.0 - self.level)] {
                 d.f(gl, k, &[v]);
             }
             d.f(gl, "letterAt", &[lx, ly, ls, self.ink]);

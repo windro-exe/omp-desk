@@ -560,7 +560,8 @@ button.later:hover { background: var(--wash); color: var(--fg); }
 .stops .on::before { background: var(--accent); opacity: 1; transform: scale(1.3); }
 
 /* a conversation */
-.chats { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+/* The second row even when nothing stands in the first: that one is only as tall as what is in it. */
+.chats { grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .chats.split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; padding-right: 12px; }
 .chat { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; min-width: 0; container-type: inline-size; }
 .chat-head { position: relative; z-index: 6; display: grid; grid-template-columns: auto minmax(0, auto) minmax(90px, 1fr) auto; align-items: center; gap: 14px; padding: 2px 20px 10px; }
@@ -1777,7 +1778,7 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 [data-behind] :is(.route li::after, .route-end > i) { animation-play-state: paused; }
 
 @media (max-width: 859px) {
-	.chat { overflow: clip; } .transcript, .blank { touch-action: pan-y; } .transcript { scrollbar-width: none; scrollbar-gutter: auto; } .chat > :is(.transcript-wrap, .blank) { grid-area: 2 / 1; } .chat > .dock { grid-area: 3 / 1; }
+	.chat { overflow: clip; } .transcript, .blank, .chats, .sheet, .sheet .side-list, .scrim { touch-action: pan-y; } .transcript { scrollbar-width: none; scrollbar-gutter: auto; } .chat > :is(.transcript-wrap, .blank) { grid-area: 2 / 1; } .chat > .dock { grid-area: 3 / 1; }
 	.talk { flex-wrap: wrap; }
 	.pick > b.grow, .beacon-news b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.3; }
 	.talk canvas { width: 64px; height: 64px; }

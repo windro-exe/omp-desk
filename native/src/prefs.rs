@@ -31,6 +31,10 @@ pub struct Prefs {
     pub segments: Vec<String>,
     pub drafts: BTreeMap<String, String>,
     pub history: Vec<String>,
+    /// The first steps are done.
+    pub ready: bool,
+    /// A program that is meant to run from where it lies, without being installed.
+    pub here: String,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -38,7 +42,7 @@ impl Default for Prefs {
         Self {
             theme: s(""), accent: s(""), sans: s(""), mono: s(""), size: 14.0, density: s("comfortable"), width: s("medium"), motion: s("full"), thinking: s("live"), tools: s("preview"),
             enter_sends: true, predict: true, usage: s("first"), map3d: false, sidebar: true, sidebar_width: 292.0, drawer: s(""), drawer_width: 420.0, pins: vec![], closed_groups: vec![],
-            keys: BTreeMap::new(), segments: ["model", "thinking", "context"].map(s).to_vec(), drafts: BTreeMap::new(), history: vec![],
+            keys: BTreeMap::new(), segments: ["model", "thinking", "context"].map(s).to_vec(), drafts: BTreeMap::new(), history: vec![], ready: false, here: s(""),
         }
     }
 }
@@ -63,7 +67,7 @@ impl Prefs {
     }
     /// Back to the looks it came with; what was typed and pinned stays.
     pub fn reset(&mut self) {
-        *self = Self { pins: std::mem::take(&mut self.pins), drafts: std::mem::take(&mut self.drafts), history: std::mem::take(&mut self.history), ..Self::default() };
+        *self = Self { pins: std::mem::take(&mut self.pins), drafts: std::mem::take(&mut self.drafts), history: std::mem::take(&mut self.history), ready: self.ready, here: std::mem::take(&mut self.here), ..Self::default() };
     }
     pub fn moving(&self) -> bool {
         // shortcut: `auto` counts as moving until the system's own setting is read, which the settings page will need.

@@ -9,7 +9,7 @@ const MAX = 18
 const TRAIL = 14
 const FRAGMENT = `#version 300 es
 precision highp float;
-uniform vec2 size; uniform float dpr, wave, strength, light, land;
+uniform vec2 size; uniform float dpr, wave, strength, light, land, empty;
 uniform vec4 letterAt; uniform vec3 trail[${TRAIL}]; uniform int trailed; uniform vec4 rings[6];
 uniform vec4 box[${MAX}]; uniform vec4 trait[${MAX}]; uniform int count;
 uniform vec3 low, mid, high; uniform sampler2D glyphs;
@@ -49,8 +49,10 @@ void main(){
     mark = letterAt.w * smoothstep(.03, -.03, d);
     // Light passes over the letter from corner to corner; around it the dots die away.
     float sweep = .5 + .5 * sin(q.x * 1.7 + q.y * 2.3 - wave * 1.1);
-    dot_ = max(dot_, mark * (.5 + .5 * sweep)); dot_ = max(dot_, letterAt.w * .3 * exp(-max(d, 0.) * 8.));
-    bright = max(bright, mark * (.6 + .6 * sweep)); bright = max(bright, letterAt.w * exp(-max(d, 0.) * 3.) * .8);
+    // "empty" is how much of it is still to come (the installer fills it); its surface swells a little.
+    float full = smoothstep(.07, -.07, mix(-1.1, 1.1, empty) - q.y + .035 * sin(q.x * 5. + wave * 2.) * step(.001, empty));
+    dot_ = max(dot_, mark * (.5 + .5 * sweep) * mix(.27, 1., full)); dot_ = max(dot_, letterAt.w * .3 * exp(-max(d, 0.) * 8.) * mix(.35, 1., full));
+    bright = max(bright, mark * (.6 + .6 * sweep) * full); bright = max(bright, letterAt.w * exp(-max(d, 0.) * 3.) * .8 * full);
   }
 
   // The pointer writes: a thin run of characters behind it, which fall back into dots one by one.

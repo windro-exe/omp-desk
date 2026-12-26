@@ -9,6 +9,7 @@ import { margin, panel, setAgent, setMargin, setPanel } from './panel'
 import { moving } from './prefs'
 import { kindOf, notesAt } from './sides'
 import { moon, N } from './Start'
+import { sideways } from './swipe'
 import { act, busy, tierOf, toggleVibe, vibeOn, type View } from './store'
 import { RUNNING, Todos } from './tools'
 
@@ -83,8 +84,6 @@ export function Margin(p: { v: View }) {
 		createEffect(() => (p.v.items.length, soon()))
 
 		let from: { x: number; y: number; k: number; id: number; on: boolean; t: number; was: number } | undefined
-		/** What scrolls sideways by itself keeps its own swipe. */
-		const sideways = (el: Element | null) => { for (; el && el !== chat; el = el.parentElement) if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true; return false }
 		let dragged = false
 		/** The strip of conversation that is left is the way back. It is inert, so the press lands on the chat itself. */
 		const press = (e: MouseEvent) => { if (margin() && !dragged && e.target === chat) setMargin(false) }
@@ -92,7 +91,7 @@ export function Margin(p: { v: View }) {
 			dragged = false
 			const talk = pulled()
 			const el = e.target as Element
-			if (!e.isPrimary || !dots() || !(box.contains(el) || talk?.contains(el) || el === chat || el.closest('.edge')) || (!margin() && sideways(el))) return
+			if (!e.isPrimary || !dots() || !(box.contains(el) || talk?.contains(el) || el === chat || el.closest('.edge')) || (!margin() && sideways(el, chat))) return
 			from = { x: e.clientX, y: e.clientY, k, id: e.pointerId, on: false, t: e.timeStamp, was: k }
 		}
 		const move = (e: PointerEvent) => {
@@ -100,7 +99,8 @@ export function Margin(p: { v: View }) {
 			const [dx, dy] = [e.clientX - from.x, e.clientY - from.y]
 			if (!from.on) {
 				if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return
-				if (Math.abs(dy) > Math.abs(dx) || getSelection()?.type === 'Range') return void (from = undefined)
+				// At rest a pull to the right is for the session list (swipe.ts).
+				if (Math.abs(dy) > Math.abs(dx) || (dx > 0 && !from.k) || getSelection()?.type === 'Range') return void (from = undefined)
 				Object.assign(from, { on: true, x: from.x + Math.sign(dx) * 8 })
 				held = dragged = true
 				cancelAnimationFrame(frame)

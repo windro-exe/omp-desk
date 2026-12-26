@@ -166,6 +166,16 @@ pub fn pick(ui: &Ui, kit: &mut Kit, right: Pos2, label: &str, names: &[&str], no
     done
 }
 /// Says what is chosen and opens the list.
+/// A small lamp of dots that swell and turn when it is on, and its name.
+pub fn lamp(ui: &Ui, kit: &Kit, r: Rect, res: &Response, name: &str, on: bool) {
+    let (look, p, y) = (kit.look, ui.painter(), r.center().y);
+    let k = ui.ctx().animate_bool_with_time(res.id.with("lit"), on, if kit.moving { 0.3 } else { 0.0 });
+    for i in 0..9 {
+        let at = emath::Rot2::from_angle(k * std::f32::consts::FRAC_PI_4) * vec2((i % 3) as f32 - 1.0, (i / 3) as f32 - 1.0) * 5.0;
+        p.circle_filled(pos2(r.min.x + 17.0, y) + at, 0.95 + k * 1.3 + if res.hovered() { 0.4 } else { 0.0 }, if on { look.accent } else { look.ink3 });
+    }
+    p.text(pos2(r.min.x + 32.0, y), Align2::LEFT_CENTER, name, mid(14.0), if on || res.hovered() { look.fg } else { look.ink3 });
+}
 pub fn drop_down(ui: &Ui, kit: &Kit, right: Pos2, id: &str, text: &str, icon: &str, most: f32) -> Response {
     let look = kit.look;
     let w = (wide(ui.painter(), text, mid(14.0)) + 48.0).min(most);

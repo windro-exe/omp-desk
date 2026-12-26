@@ -541,7 +541,7 @@ impl Hand {
         answer.await.unwrap_or_else(|_| Err("omp stopped".into()))
     }
 
-    async fn hello(self) -> Result<(), String> {
+    pub async fn hello(self) -> Result<(), String> {
         let hello = self.ask("hello", json!({})).await?;
         self.with(|d| {
             (d.home, d.omp) = (s(&hello["home"]), s(&hello["omp"]));
@@ -550,6 +550,10 @@ impl Hand {
             d.on_tabs(&hello["tabs"]);
         });
         self.load_sessions().await?;
+        // The setup gets omp and then says hello again.
+        if crate::host::omp_at().is_none() {
+            return Ok(());
+        }
         let settings = self.ask("settings", json!({})).await?;
         self.with(|d| d.settings = settings);
         let models = self.ask("models", json!({})).await?;

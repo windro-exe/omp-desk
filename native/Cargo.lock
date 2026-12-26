@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "omp-desk-native"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64",
@@ -2216,6 +2216,7 @@ dependencies = [
  "kurbo",
  "pulldown-cmark",
  "qrcodegen",
+ "raw-window-handle",
  "regex-lite",
  "serde",
  "serde_json",
@@ -2223,6 +2224,7 @@ dependencies = [
  "tauri-winrt-notification",
  "tokio",
  "url",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

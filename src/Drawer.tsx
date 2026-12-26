@@ -6,6 +6,7 @@ import { added, AddedPanel } from './addons'
 import { agent, askText, panel, panels, see, seen, setAgent, setOverlay, setPanel, type Panel } from './panel'
 import { Choice } from './parts'
 import { plain, refer, reveal, within } from './Names'
+import { download } from './save'
 import { act, ask, command, ensure, isDesktop, nameOf, prompt, refreshGit, reload, rpc, setEditorText, short, state, tabOf, tierOf, toast, type View } from './store'
 import { Diff, Picture, RUNNING, Todos, ToolCard } from './tools'
 import { ago, compact, Copy, duration, Icon, IconButton, Long, Menu, money, rank } from './ui'
@@ -312,7 +313,7 @@ function Files(p: { v: View }) {
 						<IconButton icon="undo-2" label="Back to files" onClick={() => (setLine(0), setFile(''))} />
 						<b title={file()}>{nameOf(file())}</b>
 						<IconButton icon="at-sign" size={14} label="Mention in message" onClick={() => mentionFile(file())} />
-						<Show when={isDesktop}>
+						<Show when={isDesktop} fallback={<IconButton icon="download" size={14} label="Download" onClick={() => act(download(file()))} />}>
 							<IconButton icon="folder-open" size={14} label={`Open in ${state.explorer}`} onClick={() => reveal(file())} />
 						</Show>
 						<Copy text={() => body()?.text ?? ''} label="Copy contents" />
@@ -608,7 +609,7 @@ function Info(p: { v: View }) {
 					<dd>{tabOf(p.v)?.busy ? 'Working' : p.v.tab ? 'Ready' : 'Saved'}</dd>
 				</dl>
 				<div class="row-buttons">
-					<button type="button" class="button small" onClick={() => act(command(p.v.id, 'export_html').then(r => (toast(`Exported to ${r.path}`, 'info'), isDesktop && reveal(r.path))))}>Export HTML</button>
+					<button type="button" class="button small" onClick={() => act(command(p.v.id, 'export_html').then(r => (toast(`Exported to ${r.path}`, 'info'), isDesktop ? reveal(r.path) : download(r.path))))}>Export HTML</button>
 					<button type="button" class="button small" onClick={() => act(command(p.v.id, 'handoff', {}).then(() => reload(p.v.id)))}>Hand off to a new session</button>
 				</div>
 			</section>

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 /// Name, what it says about itself, and what it asks.
-const MODES: [[&str; 4]; 5] = [
+pub const MODES: [[&str; 4]; 5] = [
     ["build", "Build", "omp gets going right away and edits as it goes.", "what should we build?"],
     ["plan", "Plan", "omp writes a plan first and waits for your yes.", "what should we plan?"],
     ["vibe", "Vibe", "You give directions. omp hands the work to its own workers.", "where to next?"],
@@ -175,14 +175,7 @@ impl Start {
             sky.press(p);
         }
         drop(sky);
-        let (sky, dpr) = (self.sky.clone(), ui.ctx().pixels_per_point());
-        ui.painter().add(PaintCallback {
-            rect: window,
-            callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| {
-                let v = info.viewport_in_pixels();
-                sky.lock().unwrap().paint(painter.gl(), [v.left_px, v.from_bottom_px, v.width_px, v.height_px], dpr);
-            })),
-        });
+        sky::show(ui, &self.sky, window);
         true
     }
 
@@ -269,13 +262,7 @@ impl Start {
             if res.hovered() {
                 hint = s.2;
             }
-            // A small lamp of dots that swell and turn when it is on.
-            let k = ctx.animate_bool_with_time(res.id.with("lit"), on, if kit.moving { 0.3 } else { 0.0 });
-            for i in 0..9 {
-                let at = emath::Rot2::from_angle(k * std::f32::consts::FRAC_PI_4) * vec2((i % 3) as f32 - 1.0, (i / 3) as f32 - 1.0) * 5.0;
-                p.circle_filled(pos2(r.min.x + 17.0, row_y) + at, 0.95 + k * 1.3 + if res.hovered() { 0.4 } else { 0.0 }, if on { look.accent } else { look.ink3 });
-            }
-            p.text(pos2(r.min.x + 32.0, row_y), Align2::LEFT_CENTER, s.1, mid(14.0), if on || res.hovered() { look.fg } else { look.ink3 });
+            crate::form::lamp(ui, kit, r, &res, s.1, on);
             if res.clicked() {
                 if on {
                     self.switches.retain(|x| *x != s.0);

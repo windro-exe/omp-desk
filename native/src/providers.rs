@@ -42,6 +42,8 @@ pub struct Providers {
     own: Option<Own>,
     adding: Arc<Mutex<bool>>,
     removing: String,
+    /// The one the setup is about.
+    chosen: String,
 }
 struct Known {
     id: String,
@@ -107,14 +109,172 @@ async fn again(h: &Hand, known: &crate::pen::Known) -> Result<usize, String> {
     Ok(n)
 }
 
+/// Every provider omp knows how to sign in to.
+fn signed(kit: &mut Kit) -> Option<Said> {
+    let h = kit.hand.clone();
+    kit.fetch("signed ".into(), 600, async move {
+        h.service().await?;
+        Ok(h.rpc(SERVICE, "get_login_providers", json!({})).await?["providers"].clone())
+    })
+}
+/// How far signing in to `id` has come, and the page it waits for.
+fn state(d: &Desk, p: &Providers, id: &str) -> (Step, String) {
+    let mut g = p.sign.lock().unwrap();
+    if g.of != id && g.step != Step::Busy {
+        *g = Sign { of: id.into(), run: g.run + 1, ..Default::default() };
+    }
+    if let Some(a) = d.view(SERVICE).and_then(|v| v.asks.first()).filter(|a| a["method"] == "open_url") {
+        g.url = a["url"].as_str().unwrap_or_default().into();
+    }
+    (if g.of == id { g.step.clone() } else { Step::Idle }, g.url.clone())
+}
+/// Providers to choose from. Gives back the one that was pressed.
+fn tiles(ui: &mut Ui, kit: &mut Kit, show: &[&Known], w: f32) -> Option<String> {
+    let look = kit.look;
+    let mut chosen = None;
+    let cols = (((w + 6.0) / 196.0) as usize).max(1);
+    let cw = (w - (cols - 1) as f32 * 6.0) / cols as f32;
+    for row in show.chunks(cols) {
+        let laid: Vec<_> = row.iter().map(|k| {
+            let (name, more) = named(&k.name);
+            let a = ui.painter().layout_job(say(&name, mid(14.0), 18.9, look.fg, cw - 70.0));
+            let b = (!more.is_empty()).then(|| ui.painter().layout_job(say(&more, sans(12.25), 16.5, look.ink3, cw - 70.0)));
+            (a, b)
+        }).collect();
+        let tall = laid.iter().map(|l| l.0.size().y + l.1.as_ref().map_or(0.0, |b| b.size().y) + 18.0).fold(58.0, f32::max);
+        let (_, r) = ui.allocate_space(vec2(w, tall + 6.0));
+        for (i, (k, (a, b))) in row.iter().zip(laid).enumerate() {
+            let c = Rect::from_min_size(r.min + vec2(i as f32 * (cw + 6.0), 0.0), vec2(cw, tall));
+            let hit = press(ui, c, ("add", &k.id), &k.name);
+            ui.painter().rect_filled(c, 14.0, if hit.hovered() { look.lift2 } else { look.lift });
+            logo(ui, kit, &k.id, pos2(c.min.x + 29.0, c.center().y), 30.0, if hit.hovered() { look.accent } else { look.ink2 });
+            let h = a.size().y;
+            let y = c.center().y - (h + b.as_ref().map_or(0.0, |b| b.size().y)) / 2.0;
+            ui.painter().galley(pos2(c.min.x + 56.0, y), a, look.fg);
+            if let Some(b) = b {
+                ui.painter().galley(pos2(c.min.x + 56.0, y + h), b, look.ink3);
+            }
+            if hit.clicked() {
+                chosen = Some(k.id.clone());
+            }
+        }
+    }
+    chosen
+}
+/// What omp asks for while it signs in, and how it went.
+#[allow(clippy::too_many_arguments)]
+fn signing(ui: &mut Ui, kit: &mut Kit, d: &Desk, p: &mut Providers, k: &Known, step: &Step, url: &str, w: f32) {
+    let (look, id) = (kit.look, &k.id);
+    match step {
+        Step::Busy => {
+            ui.add_space(6.0);
+            let v = d.view(SERVICE);
+            if let Some((v, a)) = v.and_then(|v| Some((v, v.asks.first()?))) {
+                let top = ui.cursor().min;
+                let mut c = ui.new_child(UiBuilder::new().id_salt("sign in").max_rect(Rect::from_min_size(top, vec2(w, 4000.0))));
+                composer::ask(&mut c, kit, v, a, w, true);
+                let tall = c.min_rect().height();
+                ui.allocate_space(vec2(w, tall));
+            } else {
+                let (_, r) = ui.allocate_space(vec2(w, 100.0));
+                ui.painter().rect_filled(r, 18.0, look.lift);
+                let t = kit.beat();
+                logo(ui, kit, &id, r.min + vec2(34.0, 32.0), 28.0, look.accent.gamma_multiply(0.7 + 0.3 * (t * 4.0).sin()));
+                let now = v.map_or("", |v| &v.activity);
+                cut(ui.painter(), r.min + vec2(62.0, 32.0), if !now.is_empty() { now } else if url.is_empty() { "Getting ready…" } else { "Waiting for you to finish in the browser…" }, sans(14.0), look.ink2, w - 80.0);
+                let mut x = r.min.x + 20.0;
+                if !url.is_empty() {
+                    let b = pill(ui, kit, pos2(x, r.min.y + 54.0), "Open the page again", false, false);
+                    x = b.rect.max.x + 8.0;
+                    if b.clicked() {
+                        crate::pen::ask(kit.hand, "browse", json!({ "url": url }));
+                    }
+                }
+                if pill(ui, kit, pos2(x, r.min.y + 54.0), "Cancel", false, false).clicked() {
+                    give_up(kit, p);
+                }
+            }
+        }
+        Step::Done | Step::Wrong(_) => {
+            let n = k.models.len();
+            let (icon, c, t) = if let Step::Wrong(e) = step { ("circle-alert", look.bad, e.clone()) } else { ("check", look.good, format!("Signed in.{}", if n > 0 { format!(" {n} models are ready.") } else { String::new() })) };
+            let top = ui.cursor().min;
+            art::icon(ui.painter(), icon, top + vec2(8.0, 18.5), 16.0, c);
+            ui.add_space(8.0);
+            words(ui, kit, say(&t, sans(14.0), 21.0, c, w - 26.0), 26.0);
+            ui.add_space(8.0);
+        }
+        Step::Idle => {}
+    }
+}
+/// The first provider, for the setup: the best known, or one by name, and signing in to it right there.
+pub fn first(ui: &mut Ui, kit: &mut Kit, d: &Desk, p: &mut Providers, w: f32) {
+    let look = kit.look;
+    let list = match signed(kit) {
+        Some(Ok(v)) => v,
+        r => {
+            let (t, c) = match &r { Some(Err(e)) => (e.as_str(), look.bad), _ => ("Asking omp…", look.ink3) };
+            let g = ui.painter().layout_job(say(t, sans(14.0), 21.0, c, w));
+            let (_, r) = ui.allocate_space(vec2(w, g.size().y.max(60.0)));
+            ui.painter().galley(r.center() - g.size() / 2.0, g, c);
+            return;
+        }
+    };
+    let all: Vec<Known> = list.as_array().into_iter().flatten().filter(|k| k["available"] == true).map(|k| {
+        let id = k["id"].as_str().unwrap_or_default();
+        Known { id: id.into(), name: k["name"].as_str().unwrap_or(id).into(), login: true, ready: false, models: vec![] }
+    }).collect();
+    if let Some(k) = all.iter().find(|k| k.id == p.chosen) {
+        let (step, url) = state(d, p, &k.id);
+        let (name, detail) = named(&k.name);
+        let (_, r) = ui.allocate_space(vec2(w, 52.0));
+        let ink = if step == Step::Busy { look.accent.gamma_multiply(0.7 + 0.3 * (kit.beat() * 4.0).sin()) } else { look.fg };
+        logo(ui, kit, &k.id, pos2(r.min.x + 20.0, r.min.y + 20.0), 40.0, ink);
+        cut(ui.painter(), pos2(r.min.x + 54.0, r.min.y + if detail.is_empty() { 20.0 } else { 11.0 }), &name, bold(16.8), look.fg, w - 240.0);
+        cut(ui.painter(), pos2(r.min.x + 54.0, r.min.y + 31.0), &detail, sans(12.6), look.ink3, w - 240.0);
+        let t = "Other providers";
+        if link(ui, kit, pos2(r.max.x - wide(ui.painter(), t, sans(14.0)), r.min.y + 20.0), t, look.ink2).clicked() {
+            p.chosen.clear();
+            if step == Step::Busy {
+                give_up(kit, p);
+            }
+            return;
+        }
+        if matches!(step, Step::Idle | Step::Wrong(_)) && step != Step::Idle {
+            let (_, r) = ui.allocate_space(vec2(w, 40.0));
+            if pill(ui, kit, r.min, "Try again", true, false).clicked() {
+                sign_in(kit, p, &k.id);
+            }
+        }
+        // The one thing that is asked comes with its own buttons.
+        let id = k.id.clone();
+        signing(ui, kit, d, p, k, &step, &url, w);
+        if step == Step::Busy && p.sign.lock().unwrap().step == Step::Idle && p.chosen == id {
+            p.chosen.clear();
+        }
+        return;
+    }
+    let (_, r) = ui.allocate_space(vec2(w, 42.0));
+    let sw = w.min(300.0);
+    search(ui, kit, Rect::from_center_size(r.center(), vec2(sw, 40.0)), Id::unique("setup providers"), &mut p.find, &format!("Search {} providers", all.len()));
+    ui.add_space(10.0);
+    let left: Vec<&Known> = all.iter().collect();
+    let q = p.find.trim();
+    let show: Vec<&Known> = if q.is_empty() { POPULAR.iter().filter_map(|id| left.iter().find(|k| k.id == *id).copied()).collect() } else { rank(&left, q, |k| format!("{} {}", k.name, k.id)) };
+    if show.is_empty() {
+        let (_, r) = ui.allocate_space(vec2(w, 60.0));
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, "No provider goes by that name.", sans(14.0), look.ink3);
+    }
+    if let Some(id) = tiles(ui, kit, &show, w) {
+        sign_in(kit, p, &id);
+        p.chosen = id;
+    }
+}
+
 pub fn page(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Settings, w: f32, mine: &Mine, hot: &mut String) {
     let look = kit.look;
     let mut p = std::mem::take(&mut s.providers);
-    let h = kit.hand.clone();
-    let signed = kit.fetch("signed ".into(), 600, async move {
-        h.service().await?;
-        Ok(h.rpc(SERVICE, "get_login_providers", json!({})).await?["providers"].clone())
-    });
+    let signed = signed(kit);
     let own = kit.get("services", json!({}), 600);
     let own: Vec<Value> = own.and_then(Result::ok).and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let usage = kit.get("usage", json!({}), 300).and_then(Result::ok).unwrap_or_default();
@@ -216,33 +376,9 @@ pub fn page(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Settings, w: f32, mine
         words(ui, kit, say(&format!("No provider matches “{q}”. A server of your own goes below."), sans(14.0), 21.0, look.ink3, w), 0.0);
         ui.add_space(12.0);
     }
-    let cols = (((w + 6.0) / 196.0) as usize).max(1);
-    let cw = (w - (cols - 1) as f32 * 6.0) / cols as f32;
-    for row in show.chunks(cols) {
-        let laid: Vec<_> = row.iter().map(|k| {
-            let (name, more) = named(&k.name);
-            let a = ui.painter().layout_job(say(&name, mid(14.0), 18.9, look.fg, cw - 70.0));
-            let b = (!more.is_empty()).then(|| ui.painter().layout_job(say(&more, sans(12.25), 16.5, look.ink3, cw - 70.0)));
-            (a, b)
-        }).collect();
-        let tall = laid.iter().map(|l| l.0.size().y + l.1.as_ref().map_or(0.0, |b| b.size().y) + 18.0).fold(58.0, f32::max);
-        let (_, r) = ui.allocate_space(vec2(w, tall + 6.0));
-        for (i, (k, (a, b))) in row.iter().zip(laid).enumerate() {
-            let c = Rect::from_min_size(r.min + vec2(i as f32 * (cw + 6.0), 0.0), vec2(cw, tall));
-            let hit = press(ui, c, ("add", &k.id), &k.name);
-            ui.painter().rect_filled(c, 14.0, if hit.hovered() { look.lift2 } else { look.lift });
-            logo(ui, kit, &k.id, pos2(c.min.x + 29.0, c.center().y), 30.0, if hit.hovered() { look.accent } else { look.ink2 });
-            let h = a.size().y;
-            let y = c.center().y - (h + b.as_ref().map_or(0.0, |b| b.size().y)) / 2.0;
-            ui.painter().galley(pos2(c.min.x + 56.0, y), a, look.fg);
-            if let Some(b) = b {
-                ui.painter().galley(pos2(c.min.x + 56.0, y + h), b, look.ink3);
-            }
-            if hit.clicked() {
-                s.place = format!("providers/{}", k.id);
-                p.models.clear();
-            }
-        }
+    if let Some(id) = tiles(ui, kit, &show, w) {
+        s.place = format!("providers/{id}");
+        p.models.clear();
     }
     if q.is_empty() && all.len() > POPULAR.len() {
         let (_, r) = ui.allocate_space(vec2(w, 38.0));
@@ -342,16 +478,7 @@ fn one(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Settings, p: &mut Providers
     let look = kit.look;
     let id = k.id.clone();
     let (name, detail) = named(&k.name);
-    let (step, url) = {
-        let mut g = p.sign.lock().unwrap();
-        if g.of != id && g.step != Step::Busy {
-            *g = Sign { of: id.clone(), run: g.run + 1, ..Default::default() };
-        }
-        if let Some(a) = d.view(SERVICE).and_then(|v| v.asks.first()).filter(|a| a["method"] == "open_url") {
-            g.url = a["url"].as_str().unwrap_or_default().into();
-        }
-        (if g.of == id { g.step.clone() } else { Step::Idle }, g.url.clone())
-    };
+    let (step, url) = state(d, p, &id);
     let (_, r) = ui.allocate_space(vec2(w, 92.0));
     let y = r.min.y + 32.0;
     let glow = if step == Step::Busy { let t = kit.beat(); look.accent.gamma_multiply(0.7 + 0.3 * (t * 4.0).sin()) } else if shut { look.ink3 } else { look.fg };
@@ -376,56 +503,7 @@ fn one(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Settings, p: &mut Providers
         if !k.ready && step == Step::Idle {
             words(ui, kit, say("omp asks for what this provider needs: a sign-in in your browser, or a key. Keys go straight to omp and are never shown again.", sans(14.0), 21.0, look.ink3, w.min(520.0)), 0.0);
         }
-        match &step {
-            Step::Busy => {
-                ui.add_space(6.0);
-                let v = d.view(SERVICE);
-                if let Some((v, a)) = v.and_then(|v| Some((v, v.asks.first()?))) {
-                    let top = ui.cursor().min;
-                    let mut c = ui.new_child(UiBuilder::new().id_salt("sign in").max_rect(Rect::from_min_size(top, vec2(w, 4000.0))));
-                    composer::ask(&mut c, kit, v, a, w, true);
-                    let tall = c.min_rect().height();
-                    ui.allocate_space(vec2(w, tall));
-                } else {
-                    let (_, r) = ui.allocate_space(vec2(w, 100.0));
-                    ui.painter().rect_filled(r, 18.0, look.lift);
-                    let t = kit.beat();
-                    logo(ui, kit, &id, r.min + vec2(34.0, 32.0), 28.0, look.accent.gamma_multiply(0.7 + 0.3 * (t * 4.0).sin()));
-                    let now = v.map_or("", |v| &v.activity);
-                    cut(ui.painter(), r.min + vec2(62.0, 32.0), if !now.is_empty() { now } else if url.is_empty() { "Getting ready…" } else { "Waiting for you to finish in the browser…" }, sans(14.0), look.ink2, w - 80.0);
-                    let mut x = r.min.x + 20.0;
-                    if !url.is_empty() {
-                        let b = pill(ui, kit, pos2(x, r.min.y + 54.0), "Open the page again", false, false);
-                        x = b.rect.max.x + 8.0;
-                        if b.clicked() {
-                            crate::pen::ask(kit.hand, "browse", json!({ "url": url }));
-                        }
-                    }
-                    if pill(ui, kit, pos2(x, r.min.y + 54.0), "Cancel", false, false).clicked() {
-                        {
-                            let mut g = p.sign.lock().unwrap();
-                            g.run += 1;
-                            g.step = Step::Idle;
-                        }
-                        let h = kit.hand.clone();
-                        kit.hand.run(async move {
-                            h.close_view(SERVICE).await?;
-                            h.service().await
-                        });
-                    }
-                }
-            }
-            Step::Done | Step::Wrong(_) => {
-                let n = k.models.len();
-                let (icon, c, t) = if let Step::Wrong(e) = &step { ("circle-alert", look.bad, e.clone()) } else { ("check", look.good, format!("Signed in.{}", if n > 0 { format!(" {n} models are ready.") } else { String::new() })) };
-                let top = ui.cursor().min;
-                art::icon(ui.painter(), icon, top + vec2(8.0, 18.5), 16.0, c);
-                ui.add_space(8.0);
-                words(ui, kit, say(&t, sans(14.0), 21.0, c, w - 26.0), 26.0);
-                ui.add_space(8.0);
-            }
-            Step::Idle => {}
-        }
+        signing(ui, kit, d, p, k, &step, &url, w);
         if k.ready {
             let (h, x) = (kit.hand.clone(), id.clone());
             let accounts = kit.fetch(format!("accounts {id}"), 600, async move {
@@ -583,6 +661,19 @@ fn cost(m: &Value) -> String {
         (Some(_), Some(_)) => "No price per token".into(),
         _ => "Not known".into(),
     }
+}
+/// Stops signing in. omp starts anew, as it cannot be told to forget a question.
+fn give_up(kit: &Kit, p: &Providers) {
+    {
+        let mut g = p.sign.lock().unwrap();
+        g.run += 1;
+        g.step = Step::Idle;
+    }
+    let h = kit.hand.clone();
+    kit.hand.run(async move {
+        h.close_view(SERVICE).await?;
+        h.service().await
+    });
 }
 fn sign_in(kit: &mut Kit, p: &mut Providers, id: &str) {
     let run = {

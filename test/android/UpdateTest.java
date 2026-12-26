@@ -60,7 +60,7 @@ class UpdateTest {
 		says(u, "check", "failed", "not signed");
 		release("../../x", 2, ours, zip("index.html", "x"));
 		says(u, "check", "failed", "");
-		release("0.3.0", 3, ours, zip("index.html", "shell"));
+		release("0.3.0", Update.SHELL + 1, ours, zip("index.html", "shell"));
 		says(u, "check", "idle", "");
 		says(u, "get", "failed", "installed anew");
 		release("0.3.0", 2, ours, zip("../../out.html", "x"));

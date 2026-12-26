@@ -62,6 +62,8 @@ public class Main extends Activity {
 		s.setJavaScriptEnabled(true);
 		s.setDomStorageEnabled(true);
 		s.setAllowFileAccess(false);
+		// Only the app's own page ever stands here: links open outside, and its rules let no other script or frame in.
+		web.addJavascriptInterface(new Shelf(this), "ompShelf");
 		web.setWebViewClient(new WebViewClient() {
 			@Override
 			public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {

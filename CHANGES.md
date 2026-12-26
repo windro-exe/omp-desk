@@ -2,6 +2,16 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.3.0 (26 December 2026)
+
+- The app for Windows installs itself: into your own folder, without an administrator, and out again from the settings of Windows.
+- omp is not there yet? The first steps get it from its makers, help you sign in to a provider, and connect your phone.
+- Download files on the phone: tap a path in a conversation, then Download. The app itself is installed anew once for this.
+- The window follows the hand at once when you move it, and can be held anywhere along its top.
+- On the phone, a pull to the right in a conversation opens the list of sessions.
+- On the phone, the message box stays at the bottom when a conversation is short.
+- Signing in to the first provider works on a computer where omp has no model yet.
+
 ## 0.2.0 (26 December 2026)
 
 - Both apps look for new versions at GitHub and update themselves, from a page of their own in the settings.

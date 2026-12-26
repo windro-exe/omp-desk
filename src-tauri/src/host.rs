@@ -32,8 +32,14 @@ use tokio::{
 };
 
 const REMOTE_PORT: u16 = 4816;
+/// Test builds can stay out of the way of an app that is in use.
+fn port() -> u16 {
+    std::env::var("OMP_DESK_PORT").ok().filter(|_| cfg!(debug_assertions)).and_then(|p| p.parse().ok()).unwrap_or(REMOTE_PORT)
+}
 /// Frames a client may fall behind by before it is dropped; it reconnects and resyncs.
 const CLIENT_BACKLOG: usize = 8192;
+/// Of a file that goes to a phone, as much as goes in one answer.
+const PART: u64 = 256 * 1024;
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 
 struct Tab {
@@ -63,7 +69,6 @@ struct Client {
 
 pub struct Host {
     app: shell::App,
-    omp: PathBuf,
     config: Mutex<Config>,
     tabs: Mutex<BTreeMap<String, Tab>>,
     clients: Mutex<HashMap<u64, Client>>,
@@ -120,12 +125,16 @@ fn err(e: impl ToString) -> String {
     e.to_string()
 }
 
-fn find_omp() -> PathBuf {
+/// omp on this computer. Looked for each time, as it may be installed while the app runs.
+pub fn omp_at() -> Option<PathBuf> {
     let name = if cfg!(windows) { "omp.exe" } else { "omp" };
     let home = std::env::home_dir().unwrap_or_default();
     let known = [std::env::var_os("LOCALAPPDATA").map_or_else(PathBuf::new, PathBuf::from).join("omp"), home.join(".bun/bin"), home.join(".local/bin")];
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).chain(known).map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| name.into())
+    std::env::split_paths(&path).chain(known).map(|d| d.join(name)).find(|p| p.is_file())
+}
+fn omp() -> PathBuf {
+    omp_at().unwrap_or_else(|| "omp".into())
 }
 
 /// A random version 4 UUID.
@@ -222,11 +231,17 @@ fn arg<'a>(req: &'a Value, key: &str) -> Result<&'a str, String> {
     req[key].as_str().ok_or_else(|| format!("Missing {key}"))
 }
 
+/// An address as a code to scan: its dark squares as a path, and how many there are along one side.
+pub fn code(url: &str) -> Value {
+    let qr = qrcodegen::QrCode::encode_text(url, qrcodegen::QrCodeEcc::Medium).expect("short text");
+    let cells: String = (0..qr.size()).flat_map(|y| (0..qr.size()).map(move |x| (x, y))).filter(|&(x, y)| qr.get_module(x, y)).map(|(x, y)| format!("M{x} {y}h1v1h-1z")).collect();
+    json!({ "url": url, "qr": cells, "size": qr.size() })
+}
+
 impl Host {
     pub async fn start(app: shell::App) -> Arc<Self> {
         let host = Arc::new(Self {
             app,
-            omp: find_omp(),
             config: Mutex::new(Config::load()),
             tabs: Default::default(),
             clients: Default::default(),
@@ -275,9 +290,9 @@ impl Host {
             self.drop_phones();
         }
         if on {
-            let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], REMOTE_PORT)))
+            let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port())))
                 .await
-                .map_err(|e| format!("Port {REMOTE_PORT} is not available: {e}"))?;
+                .map_err(|_| format!("Something else on this computer already uses port {}. Is another omp desk open?", port()))?;
             let server = axum::serve(listener, self.router(true)).into_future();
             *self.remote.lock().unwrap() = Some(tokio::spawn(async { drop(server.await) }));
         }
@@ -304,16 +319,11 @@ impl Host {
         };
         let lan = ip("192.0.2.1:9");
         let tail = ip("100.100.100.100:9").filter(|ip| Some(ip) != lan.as_ref());
-        let near = |ip: std::net::IpAddr| format!("http://{ip}:{REMOTE_PORT}");
+        let near = |ip: std::net::IpAddr| format!("http://{ip}:{}", port());
         let link = |name: &str, at: String| {
-            let url = format!("{at}/#k={key}");
-            let qr = qrcodegen::QrCode::encode_text(&url, qrcodegen::QrCodeEcc::Medium).expect("short text");
-            let cells: String = (0..qr.size())
-                .flat_map(|y| (0..qr.size()).map(move |x| (x, y)))
-                .filter(|&(x, y)| qr.get_module(x, y))
-                .map(|(x, y)| format!("M{x} {y}h1v1h-1z"))
-                .collect();
-            json!({ "name": name, "url": url, "qr": cells, "size": qr.size() })
+            let mut v = code(&format!("{at}/#k={key}"));
+            v["name"] = name.into();
+            v
         };
         let links: Vec<Value> = if on {
             [address.clone().map(|a| link("Your address", a)), lan.map(|ip| link("Same Wi-Fi", near(ip))), tail.map(|ip| link("Tailscale", near(ip)))].into_iter().flatten().collect()
@@ -322,7 +332,7 @@ impl Host {
         };
         let mut phones: Vec<Value> = self.clients.lock().unwrap().values().filter_map(|c| c.phone.clone()).collect();
         phones.sort_by_key(|p| p["since"].as_u64());
-        json!({ "on": on, "address": address, "port": REMOTE_PORT, "links": links, "phones": phones })
+        json!({ "on": on, "address": address, "port": port(), "links": links, "phones": phones })
     }
 
     fn broadcast(&self, v: &Value) {
@@ -351,7 +361,7 @@ impl Host {
     }
 
     /// Opens a session in its own omp process, or returns the tab that already has it.
-    fn open(self: &Arc<Self>, cwd: &str, path: Option<&str>, service: bool) -> Result<String, String> {
+    fn open(self: &Arc<Self>, cwd: &str, path: Option<&str>, service: bool, bare: bool) -> Result<String, String> {
         if !Path::new(cwd).is_dir() {
             return Err(format!("Folder not found: {cwd}"));
         }
@@ -360,10 +370,15 @@ impl Host {
         {
             return Ok(id.clone());
         }
-        let mut c = command(&self.omp);
+        let mut c = command(&omp());
         c.args(["--mode", "rpc-ui", "--cwd", cwd]).current_dir(cwd);
         if let Some(desk) = bridge() {
             c.arg("--extension").arg(desk);
+        }
+        if bare {
+            // omp does not start without a model, and signing in needs it running. This one is not in its list of logins, so
+            // nothing looks signed in that is not.
+            c.args(["--model", "groq/openai/gpt-oss-120b", "--api-key", "none"]);
         }
         match path {
             _ if service => c.arg("--no-session"),
@@ -376,7 +391,7 @@ impl Host {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("Could not start omp ({}): {e}", self.omp.display()))?;
+            .map_err(|e| format!("Could not start omp ({}): {e}", omp().display()))?;
 
         let id = format!("t{}", self.next.fetch_add(1, Ordering::Relaxed));
         let (stdin, mut lines) = mpsc::unbounded_channel::<String>();
@@ -568,7 +583,7 @@ impl Host {
     }
 
     async fn omp(&self, args: &[&str]) -> Result<String, String> {
-        let mut c = command(&self.omp);
+        let mut c = command(&omp());
         c.args(args).current_dir(std::env::home_dir().unwrap_or_default());
         output(c).await
     }
@@ -576,7 +591,7 @@ impl Host {
     /// Runs in the session's folder, where a project may have plugins of its own. Installing can take minutes.
     /// One of omp's own managers, run in the folder it is about.
     async fn manage(&self, what: &str, req: &Value, args: &[&str]) -> Result<String, String> {
-        let mut c = command(&self.omp);
+        let mut c = command(&omp());
         c.arg(what).args(args);
         c.current_dir(req["cwd"].as_str().map_or_else(|| std::env::home_dir().unwrap_or_default(), PathBuf::from));
         output_within(600, c).await
@@ -591,7 +606,7 @@ impl Host {
         }
         Ok(match op {
             "hello" => json!({
-                "tabs": self.tabs_json(), "home": std::env::home_dir(), "omp": self.omp,
+                "tabs": self.tabs_json(), "home": std::env::home_dir(), "omp": omp(),
                 "name": std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok(),
                 "sep": std::path::MAIN_SEPARATOR_STR, "explorer": open::explorer().map(|e| e.0), "themes": user_themes(),
             }),
@@ -607,7 +622,11 @@ impl Host {
             }
             "blob" => json!(B64.encode(sessions::blob(s("ref")?)?)),
             "open" => {
-                json!(self.open(s("cwd")?, req["path"].as_str(), req["service"] == true)?)
+                {
+                let service = req["service"] == true;
+                let bare = service && json(self.omp(&["models", "--json"]).await?)?["models"].as_array().is_none_or(Vec::is_empty);
+                json!(self.open(s("cwd")?, req["path"].as_str(), service, bare)?)
+            }
             }
             // Dropping the sender closes stdin; omp then saves the session and exits by itself.
             "close" => {
@@ -648,6 +667,10 @@ impl Host {
             "file" => {
                 let path = s("path")?.to_string();
                 blocking(move || read_file(&path)).await?
+            }
+            "part" => {
+                let (path, from) = (s("path")?.to_string(), req["from"].as_u64().unwrap_or(0));
+                blocking(move || read_part(&path, from)).await?
             }
             "files" => files(s("cwd")?).await?,
             "places" => blocking(|| Ok(open::places())).await?,
@@ -700,7 +723,7 @@ impl Host {
                 json!(drafted(&said).ok_or(&said)?)
             }
             "terminal" => {
-                terminal(&self.omp, s("cwd")?, req["path"].as_str(), req["type"].as_str().unwrap_or(""))?;
+                terminal(&omp(), s("cwd")?, req["path"].as_str(), req["type"].as_str().unwrap_or(""))?;
                 Value::Null
             }
             "settings" => {
@@ -745,7 +768,7 @@ impl Host {
                 if op == "secret-remove" {
                     json!(self.omp(&["secrets", "rm", name]).await?)
                 } else {
-                    let mut c = command(&self.omp);
+                    let mut c = command(&omp());
                     c.args(["secrets", "add", name, "--stdin"]).current_dir(std::env::home_dir().unwrap_or_default());
                     json!(output_with(c, s("value")?).await?)
                 }
@@ -851,6 +874,18 @@ fn read_file(path: &str) -> Result<Value, String> {
         Ok(text) => json!({ "base64": B64.encode(text) }),
         Err(e) => json!({ "base64": B64.encode(e.as_bytes()) }),
     })
+}
+
+/// A piece of a file that goes to a phone. Its size and time say whether it is still the same file at the next piece.
+fn read_part(path: &str, from: u64) -> Result<Value, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).map_err(err)?;
+    let about = f.metadata().map_err(err)?;
+    let at = about.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_millis() as u64);
+    f.seek(SeekFrom::Start(from)).map_err(err)?;
+    let mut bytes = Vec::new();
+    f.take(PART).read_to_end(&mut bytes).map_err(err)?;
+    Ok(json!({ "base64": B64.encode(bytes), "size": about.len(), "at": at }))
 }
 
 /// The files below a folder, named from it.
@@ -1027,6 +1062,21 @@ mod tests {
         assert_eq!(of("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36"), ("Android phone".into(), false));
         assert_eq!(of("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"), ("iPhone".into(), false));
         assert_eq!(of(""), ("A device".into(), false));
+    }
+
+    #[test]
+    fn a_file_comes_whole_in_pieces() {
+        let path = std::env::temp_dir().join(format!("omp-desk-part-{}", std::process::id()));
+        let all: Vec<u8> = (0..PART as usize * 2 + 77).map(|n| (n * 31 % 251) as u8).collect();
+        std::fs::write(&path, &all).unwrap();
+        let (name, mut got) = (path.display().to_string(), vec![]);
+        while got.len() < all.len() {
+            let p = read_part(&name, got.len() as u64).unwrap();
+            assert_eq!(p["size"], all.len());
+            got.extend(B64.decode(p["base64"].as_str().unwrap()).unwrap());
+        }
+        assert!(got == all && read_part(&name, got.len() as u64).unwrap()["base64"] == "");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

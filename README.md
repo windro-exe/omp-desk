@@ -9,14 +9,16 @@ A desktop and phone app for [omp](https://github.com/can1357/oh-my-pi), the codi
 
 ## Install
 
-You need omp itself on the computer. Then take a file from [Releases](../../releases/latest):
+Take a file from [Releases](../../releases/latest):
 
 | File | For |
 | --- | --- |
-| `omp-desk.exe` | Windows, one file to start |
+| `omp-desk.exe` | Windows, one file that sets itself up |
 | `omp-desk.apk` | Android 8 and later |
 
-The file for Windows is not signed for Windows, so it may ask before it starts it.
+Open `omp-desk.exe` and it goes into your own folder, without an administrator. If omp itself is missing, the first steps get it with [omp's own installer](https://omp.sh), help you sign in to a provider, and connect your phone. It also runs from where it is, if you would rather not install it. Removing it from the settings of Windows takes only the app; omp, your sessions and your settings stay.
+
+The file is not signed for Windows, so Windows may ask before it starts it.
 
 From then on both apps update themselves: Settings, Updates. They look at GitHub every few hours and only take what carries the owner's signature. On the phone most updates need no installation; when the app itself changes, Android asks you first.
 

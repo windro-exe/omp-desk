@@ -7,6 +7,7 @@ import { onKey } from './keys'
 import { MapView, prepareMap } from './Map'
 import { Names } from './Names'
 import { Presence } from './motion'
+import { sheetPull } from './swipe'
 import { ompTheme, Overlays, Pair } from './Overlays'
 import { warm } from './crossing'
 import { watchUpdates } from './update'
@@ -15,7 +16,7 @@ import { Pi, stand } from './parts'
 import { Plugins } from './Plugins'
 import { moving, prefs, setPref } from './prefs'
 import { Settings } from './Settings'
-import { isDesktop, setToasts, state, tabOf, openTabs, titleOf, toasts, view, wide, leave } from './store'
+import { act, isDesktop, setToasts, state, tabOf, openTabs, titleOf, toasts, view, wide, leave } from './store'
 import { Beacon, Carried, Sidebar, watchDone } from './Sidebar'
 import { Start } from './Start'
 import { GREY, paint, painted, theme } from './theme'
@@ -134,6 +135,7 @@ export function App() {
 		else (setOverlay(''), setSheet(false), !wide() && setPanel(''))
 		if (layered()) history.pushState('layer', '') // for what is still open underneath
 	}
+	sheetPull()
 	addEventListener('popstate', back)
 	onCleanup(() => removeEventListener('popstate', back))
 	let pushed = false
@@ -208,9 +210,9 @@ export function App() {
 			<div ref={raise} popover="manual" class="toasts" role="status" aria-live="polite">
 				<For each={toasts()}>
 					{t => (
-						<button type="button" class={`toast ${t.level}`} onClick={() => setToasts(l => l.filter(x => x.id !== t.id))}>
+						<button type="button" class={`toast ${t.level}`} onClick={() => (setToasts(l => l.filter(x => x.id !== t.id)), t.run && act((async () => t.run!())()))}>
 							<Icon name={t.level === 'info' ? 'info' : 'triangle-alert'} size={14} />
-							{t.text}
+							{typeof t.text === 'function' ? t.text() : t.text}
 						</button>
 					)}
 				</For>

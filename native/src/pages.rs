@@ -95,7 +95,7 @@ struct Item<T> {
 }
 
 /// Puts a new answer in the place of the old one, once `work` is done.
-fn put(kit: &Kit, key: &'static str, work: impl Future<Output = Result<Value, String>> + Send + 'static) {
+pub fn put(kit: &Kit, key: &'static str, work: impl Future<Output = Result<Value, String>> + Send + 'static) {
     let (h, known) = (kit.hand.clone(), kit.kept.known.clone());
     kit.hand.run(async move {
         let v = work.await?;
@@ -103,6 +103,17 @@ fn put(kit: &Kit, key: &'static str, work: impl Future<Output = Result<Value, St
         h.with(|_| ());
         Ok(())
     });
+}
+
+/// A code to scan, black on white whatever the look.
+pub fn qr(p: &Painter, r: Rect, l: &Value) {
+    p.rect_filled(r, 14.0, Color32::WHITE);
+    let cell = r.width() / (l["size"].as_f64().unwrap_or(1.0) as f32 + 6.0);
+    let mut m = epaint::Mesh::default();
+    for q in s(l, "qr").split('M').filter_map(|q| q.split_once('h')?.0.split_once(' ')).filter_map(|(x, y)| Some(vec2(x.parse().ok()?, y.parse().ok()?))) {
+        m.add_colored_rect(Rect::from_min_size(r.min + (q + Vec2::splat(3.0)) * cell, Vec2::splat(cell)), Color32::BLACK);
+    }
+    p.add(m);
 }
 
 impl Sheets {
@@ -488,13 +499,7 @@ impl Sheets {
         }
         let (_, r) = ui.allocate_space(vec2(w, 216.0));
         let r = Rect::from_center_size(r.center(), Vec2::splat(216.0));
-        ui.painter().rect_filled(r, 14.0, Color32::WHITE);
-        let cell = 216.0 / (l["size"].as_f64().unwrap_or(1.0) as f32 + 6.0);
-        let mut m = epaint::Mesh::default();
-        for q in s(l, "qr").split('M').filter_map(|q| q.split_once('h')?.0.split_once(' ')).filter_map(|(x, y)| Some(vec2(x.parse().ok()?, y.parse().ok()?))) {
-            m.add_colored_rect(Rect::from_min_size(r.min + (q + Vec2::splat(3.0)) * cell, Vec2::splat(cell)), Color32::BLACK);
-        }
-        ui.painter().add(m);
+        qr(ui.painter(), r, l);
         ui.add_space(16.0);
         let g = pretty(ui.painter(), "Scan it in the omp app. Your phone's own camera opens it in the browser instead.", sans(14.0), 21.0, look.fg, w - 20.0);
         let (_, r) = ui.allocate_space(vec2(w, g.size().y));
