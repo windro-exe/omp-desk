@@ -176,6 +176,24 @@ pub fn tick(p: &Painter, mid: Pos2, good: bool, color: Color32) {
     let rows: &[&str] = if good { &["00001", "00010", "10100", "01000"] } else { &["1001", "0110", "0110", "1001"] };
     dotted(p, mid - vec2(rows[0].len() as f32, rows.len() as f32) * 1.4, rows, 2.8, 1.3, color);
 }
+/// What kind of work a step was, in dots. While it goes on, `t` lets them swell one after the other.
+pub fn work(p: &Painter, mid: Pos2, name: &str, color: Color32, t: Option<f32>) {
+    let rows = match name {
+        "failed" => ["10001", "01010", "00100", "01010", "10001"],
+        "read" => ["11111", "00000", "11110", "00000", "11100"],
+        "bash" | "eval" => ["10000", "01000", "00100", "01000", "10011"],
+        "edit" | "ast_edit" | "write" => ["00011", "00111", "01110", "11100", "11000"],
+        "grep" | "ast_grep" | "glob" | "find" | "web_search" => ["01100", "10010", "10010", "01100", "00011"],
+        "thought" => ["01110", "10001", "10001", "10001", "01110"],
+        _ => ["00100", "01110", "11111", "01110", "00100"],
+    };
+    for (y, row) in rows.iter().enumerate() {
+        for (x, _) in row.bytes().enumerate().filter(|c| c.1 == b'1') {
+            let k = t.map_or(1.0, |t| 0.61 + 0.39 * (t * 5.2 - (x + y) as f32 * 0.37).cos());
+            p.circle_filled(mid + (vec2(x as f32, y as f32) - vec2(2.0, 2.0)) * 3.0, 1.28, color.gamma_multiply(k));
+        }
+    }
+}
 /// omp's mark in dots: it waits for your answer.
 pub fn pi_dots(p: &Painter, at: Pos2, color: Color32) {
     dotted(p, at, &["1111111", "0100100", "0100100", "0100100", "0100110"], 3.4, 1.35, color);

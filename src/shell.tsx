@@ -26,8 +26,11 @@ function Field(p: { of: number; cols?: number; rows?: number; tone?: string }) {
 	return <svg class={`field ${p.tone ?? ''}`} viewBox={`0 0 ${cols()} ${rows()}`} aria-hidden="true"><path class="off" d={dots(false)} /><path d={dots(true)} /></svg>
 }
 
+/** Without the shell's own last word about how it went, which the row already says. */
+export const printed = (t: string) => strip(t).replace(/(\s*(\n|^)(\[?Command exited with code \d+\]?|\[(exit code \d+|took [^\]\n]+|ended by [^\]\n]+)\]))+\s*$/, '').trimEnd()
+
 export function ShellCard(p: P) {
-	const text = createMemo(() => strip(p.text).replace(/\s*(\n|^)\[?Command exited with code \d+\]?\s*$/, '').trimEnd())
+	const text = createMemo(() => printed(p.text))
 	const going = () => p.state === 'running' || p.state === 'waiting'
 	const failed = () => p.state === 'error' || !!p.code
 	const [whole, setWhole] = createSignal(false)
@@ -64,7 +67,7 @@ export function ShellCard(p: P) {
 }
 
 const is = <T extends Part['t']>(x: Part, t: T) => (x.t === t ? (x as Extract<Part, { t: T }>) : undefined)
-function Readout(p: { text: string; going: boolean; failed: boolean; lost: string[] }) {
+export function Readout(p: { text: string; going: boolean; failed: boolean; lost: string[] }) {
 	const [raw, setRaw] = createSignal(false)
 	// The stop itself already says that its program is missing.
 	const parts = createMemo(() => {

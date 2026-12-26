@@ -412,7 +412,7 @@ impl Bench {
                         reply(ui, kit, t, 0.0, w, md::Ink { text: look.fg, ..note_ink(look) }, place);
                         ui.add_space(8.0);
                     } else if let Some(c) = Call::of(b, &g.convo.tools, &v.agents, live) {
-                        card::tool(ui, kit, c, &d.prefs.tools, w, place);
+                        card::tool(ui, kit, c, &d.prefs.tools, true, w, place);
                     }
                 }
             }

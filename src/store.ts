@@ -213,7 +213,9 @@ async function onLink(s: LinkState) {
 		// Anything missed while disconnected is in the file and in omp's own state.
 		for (const v of Object.values(state.views)) {
 			setView(v.id, 'sending', [])
-			if (v.tab) act(sync(v.id))
+			// After a restart of the computer's app the session runs again under another tab.
+			const tab = v.tab ?? hello.tabs.find((t: Tab) => t.path && t.path === v.path)?.id
+			if (tab) (setView(v.id, 'tab', tab), act(sync(v.id)))
 		}
 		await loadSessions()
 		openTold()

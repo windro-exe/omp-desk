@@ -24,10 +24,6 @@ pub fn station(ui: &Ui, kit: &mut Kit, at: Pos2, live: bool, failed: bool) {
     }
     ui.painter().circle_filled(at, 4.0, if live { look.accent } else if failed { look.bad } else { look.ink3 });
 }
-/// The line that joins the steps, drawn over the whole height of one.
-pub fn track(ui: &Ui, look: &Look, r: Rect) {
-    ui.painter().vline(r.min.x + 13.5, r.y_range(), Stroke::new(1.0, look.hair));
-}
 fn folding(key: String, open: bool, what: &str) -> Choice {
     choice(if open { "chevron-right" } else { "chevron-down" }, format!("{} {what}", if open { "Hide" } else { "Show" }), move |_, _, k| {
         k.open.insert(key, !open);
@@ -67,10 +63,11 @@ fn lost(name: &str, text: &str) -> bool {
     text.lines().any(|l| [format!("{name}: command not found"), format!("{name}: not found")].iter().any(|n| l.find(n.as_str()).is_some_and(|i| !l[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_'))))
 }
 
+/// The shell's own last word about how it went, which the row already says.
+static EXIT: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| regex_lite::Regex::new(r"(\s*(\n|^)(\[?Command exited with code \d+\]?|\[(exit code \d+|took [^\]\n]+|ended by [^\]\n]+)\]))+\s*$").unwrap());
 pub fn command(ui: &mut Ui, kit: &mut Kit, c: Command, w: f32, place: Where) {
-    static CODE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| regex_lite::Regex::new(r"\s*(\n|^)\[?Command exited with code \d+\]?\s*$").unwrap());
     let look = kit.look;
-    let text = CODE.replace(&strip(&c.text), "").trim_end().to_string();
+    let text = EXIT.replace(&strip(&c.text), "").trim_end().to_string();
     let all = read::steps(c.line);
     let whole = kit.is_open(&format!("line {}", c.id), false);
     let down = whole || all.len() > 5;
@@ -100,7 +97,6 @@ pub fn command(ui: &mut Ui, kit: &mut Kit, c: Command, w: f32, place: Where) {
     };
     let slip = if c.going { kit.beat() * 18.0 % 9.0 } else { 0.0 };
     let (dot, dot_r) = if c.going { (look.accent, 1.4) } else { (look.ink3, 1.0) };
-    track(ui, look, Rect::from_min_max(top, pos2(top.x + w, y + 18.0)));
     station(ui, kit, pos2(top.x + 14.0, y), c.going, c.failed);
     dots(ui, left - 18.0, left - 2.0, 9.0, 1.0, look.ink3, 0.0);
     let line_key = format!("line {}", c.id);
@@ -224,12 +220,10 @@ pub fn command(ui: &mut Ui, kit: &mut Kit, c: Command, w: f32, place: Where) {
     }
     ui.allocate_space(vec2(w, bottom.max(row.max.y) - top.y));
     if c.open {
-        let from = ui.cursor().min.y;
         let gone: Vec<&str> = stops.iter().filter(|s| s.3).map(|s| s.0).collect();
         ui.add_space(12.0);
         readout(ui, kit, c.id, &text, c.going, c.failed, &gone, w, place);
         ui.add_space(18.0);
-        track(ui, look, Rect::from_min_max(pos2(top.x, from), pos2(top.x + w, ui.cursor().min.y)));
     }
     if let Some(at) = kit.asked(ui, Rect::from_min_max(top, pos2(top.x + w, ui.cursor().min.y))) {
         let mut list = vec![copying("Copy command", c.line.into())];
@@ -509,14 +503,14 @@ fn grid(ui: &mut Ui, kit: &mut Kit, id: &str, head: &[String], rows: &[Vec<Strin
 
 // ---- every other tool ----
 
-fn title(name: &str, live: bool) -> String {
+pub fn title(name: &str, live: bool) -> String {
     let now = match name {
-        "read" => "Reading", "edit" | "ast_edit" => "Editing", "write" => "Writing", "grep" => "Searching", "ast_grep" | "find" => "Searching code", "glob" => "Looking for", "eval" => "Running code",
+        "read" => "Reading", "edit" | "ast_edit" => "Editing", "write" => "Writing", "grep" => "Searching", "ast_grep" | "find" => "Searching code", "glob" => "Looking for", "bash" => "Running", "eval" => "Running code",
         "wait" => "Waiting", "web_search" => "Searching the web", "ask" => "Asking you", "debug" => "Debugging", "advise" => "Advising", "vibe_spawn" => "Sending out", "vibe_send" => "Telling",
         "vibe_wait" => "Waiting for", "vibe_kill" => "Letting go of", "vibe_list" => "Looking at the workers", _ => "",
     };
     let done = match name {
-        "read" => "Read", "edit" | "ast_edit" => "Edited", "write" => "Wrote", "grep" => "Searched", "ast_grep" | "find" => "Searched code", "glob" => "Looked for", "eval" => "Ran code", "task" => "Agents", "todo" => "Todos",
+        "read" => "Read", "edit" | "ast_edit" => "Edited", "write" => "Wrote", "grep" => "Searched", "ast_grep" | "find" => "Searched code", "glob" => "Looked for", "bash" => "Ran", "eval" => "Ran code", "task" => "Agents", "todo" => "Todos",
         "wait" => "Waited", "web_search" => "Searched the web", "ask" => "Asked you", "lsp" => "Language server", "debug" => "Debugged", "advise" => "Advised", "github" => "GitHub", "goal" => "Goal",
         "vibe_spawn" => "Sent out", "vibe_send" => "Told", "vibe_wait" => "Waited for", "vibe_kill" => "Let go of", "vibe_list" => "Looked at the workers", _ => "",
     };
@@ -612,7 +606,20 @@ impl<'a> Call<'a> {
         Some(Self { id, name, args, raw, run: tools.get(id), live, agents: own })
     }
 }
-pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, w: f32, place: Where) {
+/// Whether a tool works on one file, so its line can be taken for a path.
+pub fn on_file(name: &str) -> bool {
+    matches!(name, "read" | "write" | "edit" | "ast_edit")
+}
+/// The start of a row: what kind of work it was, in dots and in a word. Gives back where the rest begins.
+pub fn head(ui: &Ui, kit: &mut Kit, r: Rect, name: &str, word: &str, going: bool, failed: bool, lit: bool) -> f32 {
+    let look = kit.look;
+    let beat = going.then(|| kit.beat());
+    art::work(ui.painter(), pos2(r.min.x + 22.5, r.center().y), if failed { "failed" } else { name }, if going { look.accent } else if failed { look.bad } else { look.ink2 }, beat);
+    let end = ui.painter().text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, word, sans(14.0), if lit { look.fg } else { look.ink2 }).max.x;
+    (r.min.x + 108.0).max(end + 10.0)
+}
+/// One tool call. `within` a line of steps it is shut until you ask for it, unless it failed.
+pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, within: bool, w: f32, place: Where) {
     let look = kit.look;
     // A call with no result is still going only if omp is; otherwise it was cut off.
     let state = c.run.map(|r| r.state);
@@ -623,10 +630,10 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, w: f32, place: Wher
     let d = c.run.map_or(&none, |r| &r.result["details"]);
     let quiet = QUIET.contains(&c.name) || c.name == "task" && c.agents.is_empty() && !going;
     let key = turn_key(c.id);
-    let open = kit.is_open(&key, failed || mode == "open" || mode == "preview" && !quiet);
+    let open = kit.is_open(&key, failed || mode == "open" || mode == "preview" && !quiet && !within);
     let line = summary(c.name, c.args, c.raw);
     let ms = took(c.run);
-    if c.name == "bash" {
+    if c.name == "bash" && !within {
         let text = c.run.map_or(String::new(), |r| convo::plain(&r.result["content"]));
         return command(ui, kit, Command { id: c.id, line: &line, text, going, stopped, behind: d["async"]["jobId"].is_string(), failed, code: d["exitCode"].as_i64(), ms, mine: false, open }, w, place);
     }
@@ -634,10 +641,7 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, w: f32, place: Wher
     let (_, r) = ui.allocate_space(vec2(w, 36.0));
     let y = r.center().y;
     let hit = press(ui, r.with_min_x(r.min.x + 34.0), c.id, &line);
-    track(ui, look, r);
-    station(ui, kit, pos2(r.min.x + 14.0, y), going, failed);
-    let name = title(c.name, going);
-    let x = ui.painter().text(pos2(r.min.x + 40.0, y), Align2::LEFT_CENTER, name, sans(14.0), if hit.hovered() || open { look.fg } else { look.ink2 }).max.x;
+    let x = head(ui, kit, r, c.name, &title(c.name, going), going, failed, hit.hovered() || open);
     let mut badge: Vec<(String, Color32)> = match c.name {
         "grep" => vec![(count(&d["matchCount"], "match", "matches"), look.ink3)],
         "glob" => vec![(count(&d["fileCount"], "file", "files"), look.ink3)],
@@ -647,6 +651,7 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, w: f32, place: Wher
             let n = |s: char| diffs(d).iter().flat_map(|x| x.1.lines()).filter(|l| l.starts_with(s)).count();
             vec![(format!("+{}", n('+')), look.token("toolDiffAdded")), (format!("−{}", n('-')), look.token("toolDiffRemoved"))]
         }
+        "bash" => vec![(d["exitCode"].as_i64().filter(|n| *n != 0).map_or(String::new(), |n| format!("exit {n}")), look.bad)],
         _ => vec![],
     };
     if ms > 1000.0 {
@@ -658,24 +663,35 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, w: f32, place: Wher
     badge.retain(|b| !b.0.is_empty());
     let badge_w: f32 = badge.iter().map(|b| wide(ui.painter(), &b.0, sans(12.25)) + 6.0).sum();
     let what = d["spawned"]["id"].as_str().unwrap_or(&line);
-    let file = matches!(c.name, "read" | "write" | "edit" | "ast_edit");
-    let mut x = cut(ui.painter(), pos2(x + 8.0, y), what, mono(13.0), look.ink2, r.max.x - x - badge_w - 40.0).max.x + 8.0;
+    // Its end stands at the right, clear of the arrow.
+    let shown = hit.hovered() || hit.has_focus() || open;
+    let from = r.max.x - badge_w - if shown { 18.0 } else { 0.0 };
+    cut(ui.painter(), pos2(x, y), what, mono(13.0), if hit.hovered() || open { look.fg } else { look.ink2 }, from - x - 10.0);
+    let mut x = from + 6.0;
     for (t, color) in badge {
         x = ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, t, sans(12.25), color).max.x + 6.0;
     }
-    if hit.hovered() || hit.has_focus() {
-        arrow(ui, pos2(r.max.x - 8.0, y), open, hit.id, look.ink3);
+    if shown {
+        arrow(ui, pos2(r.max.x - 6.0, y), open, hit.id, look.ink3);
     }
     if hit.clicked() {
         kit.turn(&key, !open);
     }
-    if open {
+    if open && c.name == "bash" {
+        // The row has room for one line of it.
+        if line.contains('\n') || wide(ui.painter(), &line, mono(13.0)) > w - 200.0 {
+            code(ui, kit, md::colour(&line, "bash", look, 12.6, 20.2, look.ink2), 40.0, w - 40.0, false, 240.0, place);
+        }
+        ui.add_space(8.0);
+        let text = EXIT.replace(&strip(&c.run.map_or(String::new(), |r| convo::plain(&r.result["content"]))), "").trim_end().to_string();
+        readout(ui, kit, c.id, &text, going, failed, &[], w, place);
+        ui.add_space(12.0);
+    } else if open {
         body(ui, kit, &c, d, &line, failed, w, place);
         ui.add_space(12.0);
-        track(ui, look, Rect::from_min_max(pos2(top.x, top.y + 36.0), pos2(top.x + w, ui.cursor().min.y)));
     }
     if let Some(at) = kit.asked(ui, Rect::from_min_max(top, pos2(top.x + w, ui.cursor().min.y))) {
-        let mut list = if file { crate::spot::path_in(&line).map_or(vec![], |s| offers(place, s)) } else { vec![] };
+        let mut list = if on_file(c.name) { crate::spot::path_in(&line).map_or(vec![], |s| offers(place, s)) } else { vec![] };
         let text = c.run.map_or(String::new(), |r| strip(&convo::plain(&r.result["content"])));
         let from = list.len();
         if !text.trim().is_empty() {
@@ -925,6 +941,14 @@ pub fn crew(ui: &mut Ui, kit: &mut Kit, list: &[&Value], left: f32, w: f32) {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn the_shells_last_word_is_left_out() {
+        let read = |t: &str| EXIT.replace(t, "").to_string();
+        assert_eq!(read("two failed\n\n\n[ended by exit/errexit]\n\n[exit code 1]"), "two failed");
+        assert_eq!(read("48 passed\n\n\n[took 6.10s]"), "48 passed");
+        assert_eq!(read("Command exited with code 2"), "");
+        assert_eq!(read("[took 2s]\nthen more"), "[took 2s]\nthen more");
+    }
     #[test]
     fn reads_calls_that_are_still_coming_in() {
         let raw = r#"{"path":"a\\b.ts","content":"one\n\"two"#;

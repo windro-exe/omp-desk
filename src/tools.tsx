@@ -6,9 +6,9 @@ import { Island } from './line'
 import { animate } from './motion'
 import { copying, offer } from './Names'
 import { setPanel } from './panel'
-import { Dots, Station } from './parts'
+import { Dots, Work } from './parts'
 import { prefs } from './prefs'
-import { ShellCard } from './shell'
+import { printed, Readout, ShellCard } from './shell'
 import { saveImage } from './save'
 import { act, ask, toast } from './store'
 import { duration, Icon, Long, strip } from './ui'
@@ -17,16 +17,16 @@ import { wake } from './world'
 type Call = Extract<Block, { t: 'tool' }>
 
 const NAME: Record<string, string> = {
-	read: 'Read', edit: 'Edited', ast_edit: 'Edited', write: 'Wrote', grep: 'Searched', ast_grep: 'Searched code', glob: 'Looked for', find: 'Searched code', eval: 'Ran code', task: 'Agents', todo: 'Todos',
+	read: 'Read', edit: 'Edited', ast_edit: 'Edited', write: 'Wrote', grep: 'Searched', ast_grep: 'Searched code', glob: 'Looked for', bash: 'Ran', find: 'Searched code', eval: 'Ran code', task: 'Agents', todo: 'Todos',
 	wait: 'Waited', web_search: 'Searched the web', ask: 'Asked you', lsp: 'Language server', debug: 'Debugged', advise: 'Advised', github: 'GitHub', goal: 'Goal',
 	vibe_spawn: 'Sent out', vibe_send: 'Told', vibe_wait: 'Waited for', vibe_kill: 'Let go of', vibe_list: 'Looked at the workers',
 }
 /** The same while it is still going on. */
 const NOW: Record<string, string> = {
-	read: 'Reading', edit: 'Editing', ast_edit: 'Editing', write: 'Writing', grep: 'Searching', ast_grep: 'Searching code', glob: 'Looking for', find: 'Searching code', eval: 'Running code',
+	read: 'Reading', edit: 'Editing', ast_edit: 'Editing', write: 'Writing', grep: 'Searching', ast_grep: 'Searching code', glob: 'Looking for', bash: 'Running', find: 'Searching code', eval: 'Running code',
 	wait: 'Waiting', web_search: 'Searching the web', ask: 'Asking you', debug: 'Debugging', advise: 'Advising', vibe_spawn: 'Sending out', vibe_send: 'Telling', vibe_wait: 'Waiting for', vibe_kill: 'Letting go of', vibe_list: 'Looking at the workers',
 }
-const title = (n: string, live: boolean) => {
+export const title = (n: string, live: boolean) => {
 	if (live && NOW[n]) return NOW[n]
 	if (NAME[n]) return NAME[n]
 	const s = n.replace(/^mcp__/, '').replace(/__?/g, ' ')
@@ -39,7 +39,7 @@ const partial = (raw: string, key: string) => {
 	return m?.[1].replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\(["\\/])/g, '$1')
 }
 
-function summary(c: Call): string {
+export function summary(c: Call): string {
 	const field = (k: string) => (typeof c.args[k] === 'string' ? c.args[k] : partial(c.raw ?? '', k)) as string | undefined
 	switch (c.name) {
 		case 'bash':
@@ -323,7 +323,11 @@ export function Picture(p: { data: string; mime: string }) {
 }
 
 const QUIET = /^(vibe_wait|vibe_kill|vibe_list|read|grep|glob|find|ast_grep|lsp|wait|web_search)$/
-export function ToolCard(p: { call: Call; run?: ToolRun; live: boolean; agents?: Record<string, any> }) {
+/** Whether a tool works on one file, so its line can be taken for a path. */
+export const onFile = (name: string) => /^(read|write|edit|ast_edit)$/.test(name)
+
+/** `within` a line of steps it is shut until you ask for it, unless it failed. */
+export function ToolCard(p: { within?: boolean; call: Call; run?: ToolRun; live: boolean; agents?: Record<string, any> }) {
 	// A call with no result is still going only if omp is; otherwise it was cut off.
 	const state = () => p.run?.state ?? (p.live ? 'waiting' : 'stopped')
 	const going = () => state() === 'running' || state() === 'waiting'
@@ -331,7 +335,7 @@ export function ToolCard(p: { call: Call; run?: ToolRun; live: boolean; agents?:
 	const agents = createMemo(() => (p.call.name === 'task' ? Object.values(p.agents ?? {}).filter(a => a.parentToolCallId === p.call.id).sort((a, b) => a.index - b.index) : []))
 	/** omp keeps no record of agents from an earlier run, only the text it told itself. */
 	const raw = () => p.call.name === 'task' && !agents().length && !going()
-	const initial = () => prefs.tools === 'open' || (prefs.tools === 'preview' && !QUIET.test(p.call.name) && !raw())
+	const initial = () => prefs.tools === 'open' || (prefs.tools === 'preview' && !p.within && !QUIET.test(p.call.name) && !raw())
 	const [touched, setTouched] = createSignal<boolean>()
 	const open = () => touched() ?? (initial() || failed())
 	const ms = () => p.run?.result?.details?.wallTimeMs ?? (p.run?.ended && p.run.started ? p.run.ended - p.run.started : 0)
@@ -339,16 +343,17 @@ export function ToolCard(p: { call: Call; run?: ToolRun; live: boolean; agents?:
 	const toggle = () => (setTouched(!open()), wake(700))
 	const out = () => strip(plain(p.run?.result?.content)).trim()
 	return (
-		<Show when={p.call.name !== 'bash'} fallback={
+		<Show when={p.call.name !== 'bash' || p.within} fallback={
 			<ShellCard ref={enter} command={summary(p.call)} text={plain(p.run?.result?.content)} state={p.run?.result?.details?.async?.jobId ? 'behind' : state()} code={p.run?.result?.details?.exitCode} ms={ms()} open={open()} onOpen={toggle} />
 		}>
 		<section class={['tool', state(), failed() && 'failed', open() && 'open', going() && 'live'].filter(Boolean).join(' ')} ref={el => (enter(el), offer(el, () => [!!out() && copying('Copy output', out()), { label: open() ? 'Hide details' : 'Show details', icon: open() ? 'chevron-up' : 'chevron-down', run: toggle }]))}>
-			<Station live={going()} />
 			<button type="button" class="tool-head" aria-expanded={open()} onClick={toggle}>
+				<Work name={p.call.name} live={going()} failed={failed()} />
 				<b>{title(p.call.name, going())}</b>
-				<span class="what" title={summary(p.call)} data-name={/^(read|write|edit|ast_edit)$/.test(p.call.name) ? summary(p.call) : undefined}>{p.run?.result?.details?.spawned?.id ?? summary(p.call).split('\n')[0]}</span>
+				<span class="what" title={summary(p.call)} data-name={onFile(p.call.name) ? summary(p.call) : undefined}>{p.run?.result?.details?.spawned?.id ?? summary(p.call).split('\n')[0]}</span>
 				<span class="badge">
 					{badge(p.call, p.run?.result?.details)}
+					<Show when={p.call.name === 'bash' && p.run?.result?.details?.exitCode}>{n => <span class="removed">exit {n()}</span>}</Show>
 					<Show when={ms() > 1000}> {duration(ms())}</Show>
 					<Show when={state() === 'stopped'}>stopped</Show>
 				</span>
@@ -356,7 +361,11 @@ export function ToolCard(p: { call: Call; run?: ToolRun; live: boolean; agents?:
 			</button>
 			<Show when={open()}>
 				<div class="tool-body">
-					<Body call={p.call} run={p.run} agents={agents()} />
+					<Show when={p.call.name === 'bash'} fallback={<Body call={p.call} run={p.run} agents={agents()} />}>
+						{/* The row has room for one line of it. */}
+						<Show when={summary(p.call).length > 40 || summary(p.call).includes('\n')}><Output text={summary(p.call)} lang="bash" /></Show>
+						<div class="sh"><Readout text={printed(plain(p.run?.result?.content))} going={going()} failed={failed()} lost={[]} /></div>
+					</Show>
 				</div>
 			</Show>
 		</section>

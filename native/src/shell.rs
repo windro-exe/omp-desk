@@ -25,7 +25,38 @@ pub struct Asset {
     pub csp: String,
     pub bytes: Vec<u8>,
 }
+/// Every omp this app starts. Windows ends them the moment the app is gone, however it went: cut off like that, their
+/// work can go on later. What omp itself has started, such as a server you asked for, is let be.
+#[cfg(windows)]
+static JOB: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+    use windows_sys::Win32::System::JobObjects::*;
+    // SAFETY: a new job of our own, and a structure of the size that is given. It stays open until the app ends.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        let mut how: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        how.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const how).cast(), size_of_val(&how) as u32);
+        job as usize
+    }
+});
 impl App {
+    pub fn hold(&self, omp: &tokio::process::Child) {
+        #[cfg(windows)]
+        if let Some(h) = omp.raw_handle() {
+            // SAFETY: both handles are open. Without a job omp only ends the slower way.
+            unsafe { windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(*JOB as _, h as _) };
+        }
+        #[cfg(not(windows))]
+        let _ = omp;
+    }
+    /// Ends every omp at once.
+    pub fn cut(&self) {
+        #[cfg(windows)]
+        // SAFETY: the job is ours.
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(*JOB as _, 1);
+        }
+    }
     pub fn focused(&self) -> bool {
         self.front.load(Ordering::Relaxed)
     }

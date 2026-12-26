@@ -41,7 +41,7 @@ const keyOf = (m: any, fallback: string) => (m.timestamp ? `${m.role}:${m.timest
 function assistant(m: any, key: string, entry?: string): Item {
 	return {
 		k: 'assistant', key, entry, blocks: toBlocks(m.content), at: m.timestamp, model: m.model, provider: m.provider, usage: m.usage, ms: m.duration,
-		error: m.stopReason === 'error' ? (m.errorMessage ?? 'The request failed') : m.stopReason === 'aborted' ? 'Stopped' : undefined,
+		error: m.stopReason === 'error' ? (m.errorMessage ?? 'The request failed') : m.stopReason === 'aborted' ? (m.errorMessage?.startsWith('Previous OMP process exited') ? 'omp was closed here' : 'Stopped') : undefined,
 	}
 }
 

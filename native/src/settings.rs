@@ -135,7 +135,7 @@ const APP: [[&str; 4]; 19] = [
     ["sans", "appearance", "Reading font", "Any font on this device."],
     ["mono", "appearance", "Code font", "Any font on this device."],
     ["thinking", "chat", "Show thinking", "omp’s thoughts above its answers."],
-    ["tools", "chat", "Show steps", "Which steps are open when they arrive."],
+    ["tools", "chat", "Show steps", "How omp’s work stands under its words."],
     ["enter", "chat", "Enter sends the message", "Off: Enter starts a new line and Ctrl Enter sends."],
     ["predict", "chat", "Suggest the next words", "Press Tab to accept."],
     ["usage", "providers", "Usage bar", "How much of your plan is used, shown on the message box."],
@@ -707,7 +707,7 @@ impl Settings {
             "app.density" => Some((&["compact", "comfortable", "roomy"], &["Tight", "Normal", "Airy"], &p.density)),
             "app.motion" => Some((&["full", "auto", "none"], &["On", "Like the system", "Off"], &p.motion)),
             "app.thinking" => Some((&["open", "live", "closed"], &["Always", "While it thinks", "No"], &p.thinking)),
-            "app.tools" => Some((&["open", "preview", "closed"], &["All", "Only edits", "None"], &p.tools)),
+            "app.tools" => Some((&["preview", "open"], &["In one line", "One by one"], if p.tools == "open" { "open" } else { "preview" })),
             "app.usage" => Some((&["first", "all", "off"], &["Tightest limit", "All limits", "Off"], &p.usage)),
             _ => None,
         };

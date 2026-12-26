@@ -97,6 +97,15 @@ export default function (pi: any) {
 		s.settings.setModelRole(role, selector)
 	})
 
+	// ---- going on ----
+	// omp's own `--restore`, which it only takes in the terminal: the turn that was cut off, and the agents that were at work.
+	command("desk-restore", "Goes on where omp was cut off", async (_, ctx, s) => {
+		const { restoreSession } = await import(`${CODE}task/restore`)
+		const { eventBus, subagentEventBus } = s.getToolByName("task")?.session ?? {}
+		// Not waited for: this may be hours of work, and a command has to end.
+		restoreSession(s, { eventBus, subagentEventBus }).catch((e: any) => ctx.ui.notify(String(e.message ?? e), "error"))
+	})
+
 	// ---- pause ----
 	command("pause", "Holds every agent at its next step, until you resume", async () => {
 		const { agentPauseGate: gate } = await import("@oh-my-pi/pi-agent-core")

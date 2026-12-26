@@ -284,6 +284,13 @@ test('steps gather over messages, up to what is said', async () => {
 	assert.deepEqual(run(0, 1), ['1', '2', '1:0', '3', '4'])
 	for (const [i, b] of [[0, 0], [0, 2], [1, 0], [2, 0], [3, 0]]) assert.equal(run(i, b), undefined)
 	assert.deepEqual(run(2, 2), ['5'])
+	assert.equal(runFrom([says('e', { t: 'text', text: '' })] as any, 0, 0), undefined)
+	const { onTheWay, partsOf, more } = await vite.ssrLoadModule('/src/sides.tsx') as typeof import('../src/sides')
+	assert.deepEqual([onTheWay(items, 0, 0), onTheWay([items[0], says('z', text)], 1, 0)], [true, false])
+	const call = (name: string, on: string, failed = false) => ({ name, on, failed })
+	const parts = partsOf([call('read', 'a'), call('bash', 't', true), call('read', 'b'), call('bash', 't'), call('bash', 't')])
+	assert.deepEqual(parts.map(p => [p.name, more(p), p.failed]), [['read', 'and 1 more', false], ['bash', '', true], ['bash', '2 times', false]])
+	assert.equal(more(parts[0], 2), 'and 3 more')
 })
 
 test('the margin lands where it is let go or flicked to, and notes in a row stand together', async () => {

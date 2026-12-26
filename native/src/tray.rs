@@ -12,6 +12,8 @@ use windows_sys::Win32::{
 pub static HIDE: AtomicBool = AtomicBool::new(false);
 pub static SHOW: AtomicBool = AtomicBool::new(false);
 pub static QUIT: AtomicBool = AtomicBool::new(false);
+/// It quits only to be replaced, so its work goes on afterwards.
+pub static BACK: AtomicBool = AtomicBool::new(false);
 static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 static OURS: AtomicUsize = AtomicUsize::new(0);
 static AGAIN: AtomicU32 = AtomicU32::new(0);
@@ -100,7 +102,10 @@ pub fn ask(what: &AtomicBool) {
 unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
     match m {
         COME => ask(&SHOW),
-        LEAVE => ask(&QUIT),
+        LEAVE => {
+            BACK.store(true, Ordering::Relaxed);
+            ask(&QUIT);
+        }
         CALL if b as u32 == WM_LBUTTONDBLCLK => ask(&SHOW),
         CALL if b as u32 == WM_RBUTTONUP => {
             // SAFETY: the menu is made, shown and thrown away here, on the thread its window belongs to.

@@ -158,7 +158,8 @@ impl Convo {
                 ms: m["duration"].as_f64().unwrap_or_default(),
                 error: match m["stopReason"].as_str() {
                     Some("error") => Some(m["errorMessage"].as_str().unwrap_or("The request failed").into()),
-                    Some("aborted") => Some("Stopped".into()),
+                    // omp's own words for a turn that ended with its program, not by you.
+                    Some("aborted") => Some(if m["errorMessage"].as_str().is_some_and(|e| e.starts_with("Previous OMP process exited")) { "omp was closed here" } else { "Stopped" }.into()),
                     _ => None,
                 },
             },

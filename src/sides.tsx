@@ -1,12 +1,13 @@
 // What goes with a conversation, moved out of it: beside it where there is room, slim where there is not.
-import { createContext, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, useContext } from 'solid-js'
+import { createContext, createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show, useContext } from 'solid-js'
 import type { Block, Item } from './convo'
 import { Island, Lettering } from './line'
 import { Markdown } from './Markdown'
 import { panel } from './panel'
 import { moon, N } from './Start'
-import { act, busy, tierOf, toggleVibe, type View } from './store'
-import { RUNNING, Todos } from './tools'
+import { act, busy, tierOf, toggleVibe, type View, wide } from './store'
+import { Thought, Work } from './parts'
+import { onFile, RUNNING, summary, title, Todos } from './tools'
 import { duration, Icon } from './ui'
 import { Vibe } from './Vibe'
 import { prefs } from './prefs'
@@ -164,10 +165,6 @@ export function Drum(p: { v: View }) {
 	)
 }
 
-const VERB: Record<string, [string, string, string]> = {
-	read: ['read', 'file', 'files'], grep: ['searched', 'time', 'times'], ast_grep: ['searched code', 'time', 'times'], glob: ['looked for files', 'time', 'times'], edit: ['edited', 'file', 'files'], ast_edit: ['edited', 'file', 'files'],
-	bash: ['ran', 'command', 'commands'], write: ['wrote', 'file', 'files'], web_search: ['searched the web', 'time', 'times'], todo: ['updated the todos', 'time', 'times'], eval: ['ran code', 'time', 'times'],
-}
 type Said = Extract<Item, { k: 'assistant' }>
 /** Tools that show something of their own to follow or answer are never put away. */
 const OWN = /^(task|ask|vibe_\w+)$/
@@ -180,49 +177,94 @@ export function runFrom(items: Item[], i: number, b: number): Stop[] | undefined
 	const before = items[i - 1]
 	if (!isStep(here.blocks[b]) || isStep(b ? here.blocks[b - 1] : before?.k === 'assistant' && !before.error ? before.blocks.at(-1) : undefined)) return
 	const out: Stop[] = []
-	for (let item: Item | undefined = here; item?.k === 'assistant'; item = items[++i], b = 0) {
+	run: for (let item: Item | undefined = here; item?.k === 'assistant'; item = items[++i], b = 0) {
 		for (; b < item.blocks.length; b++) {
 			const block = item.blocks[b]
-			if (!isStep(block)) return out
+			if (!isStep(block)) break run
 			if (block.t !== 'text') out.push({ key: block.t === 'tool' ? block.id : `${item.at}:${b}`, block, item, at: b })
 		}
-		if (item.error) return out
+		if (item.error) break
 	}
-	return out
+	// A message often starts with a text that is still empty.
+	return out.length ? out : undefined
 }
 
 /** The reader is further up: until they are back at the end, nothing folds under their eyes. */
 export const Away = createContext<() => boolean>(() => false)
 
-/** Steps that follow each other, as one. What failed stays in sight, and so do the last command and whatever is going on. */
+/** Words on the way: omp went on working after them. What it says last is the answer. */
+export function onTheWay(items: Item[], i: number, b: number) {
+	for (let item: Item | undefined = items[i], from = b + 1; item?.k === 'assistant'; item = items[++i], from = 0) if (item.blocks.slice(from).some(b => b.t === 'tool')) return true
+	return false
+}
+
+export type Part = { name: string; on: string[]; n: number; failed: boolean }
+/** Each kind of work once, in the order it came. What failed stands for itself. */
+export function partsOf(calls: { name: string; on: string; failed: boolean }[]) {
+	const out: Part[] = []
+	for (const c of calls) {
+		const p = out.find(p => p.name === c.name && p.failed === c.failed)
+		if (!p) out.push({ name: c.name, on: [c.on], n: 1, failed: c.failed })
+		else if (p.n++, !p.on.includes(c.on)) p.on.push(c.on)
+	}
+	return out
+}
+export const more = (p: Part, rest = 0) => { const n = p.on.length - 1 + rest; return n ? `and ${n} more` : p.n > 1 ? `${p.n} times` : '' }
+
+/** Steps that follow each other, as one line under the words they belong to. It opens to every one of them. */
 export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop) => JSX.Element }) {
 	const [open, setOpen] = createSignal(false)
 	const run = (s: Stop) => (s.block.t === 'tool' ? p.v.tools[s.block.id] : undefined)
 	const byKey = createMemo(() => new Map(p.list.map(s => [s.key, s])))
-	const last = () => p.list.findLast(s => s.block.t === 'tool')
-	const stays = (s: Stop) => s.block.t === 'tool'
-		? run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode || (s === last() && (s.block.name === 'bash' || run(s)?.state !== 'done'))
+	const going = (s: Stop) => s.block.t === 'tool'
+		? run(s) ? RUNNING.test(run(s)!.state) || run(s)!.state === 'waiting' : busy(p.v) && s.item === p.v.items.findLast(x => x.k === 'assistant')
 		: !!s.item.live && s.at === s.item.blocks.length - 1
+	const now = createMemo(() => p.list.findLast(going))
+	const words = (s: Stop) => (s.block as { text: string }).text.replace(/\*\*/g, '').trim()
+	const said = createMemo(() => {
+		const calls = (now() ? [now()!] : p.list).filter(s => s.block.t === 'tool').map(s => {
+			const c = s.block as Extract<Block, { t: 'tool' }>
+			const on = summary(c).split('\n')[0].split('  in  ')[0].trim()
+			return { name: c.name, on: onFile(c.name) ? on.split(/[\\/]/).filter(Boolean).at(-1) ?? on : on, failed: run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode }
+		})
+		// Thinking is only named when there was nothing else.
+		return calls.length ? partsOf(calls) : [{ name: 'thought', on: [now() ? '' : words(p.list[0]).split('\n')[0].slice(0, 160)], n: 1, failed: false }]
+	})
+	/** What does not fit is counted at the end. A failure is the last to go. */
+	const shown = createMemo(() => {
+		const all = said()
+		if (all.length <= (wide() ? 3 : 1)) return all.map((part, i) => ({ part, more: more(part) }))
+		const keep = wide() ? [...all].sort((a, b) => +b.failed - +a.failed).slice(0, 3).sort((a, b) => all.indexOf(a) - all.indexOf(b)) : [all.findLast(x => x.failed) ?? all.at(-1)!]
+		const rest = all.filter(x => !keep.includes(x)).reduce((n, x) => n + x.n, 0)
+		return keep.map((part, i) => ({ part, more: more(part, i === keep.length - 1 ? rest : 0) }))
+	})
+	const [clock, setClock] = createSignal(Date.now())
+	createEffect(() => { if (now()) { const t = setInterval(() => setClock(Date.now()), 1000); onCleanup(() => clearInterval(t)) } })
+	const ms = () => {
+		if (now()) { const from = run(now()!)?.started; return from ? Math.floor((clock() - from) / 1000) * 1000 : 0 }
+		return p.list.reduce((n, s) => { const r = run(s); return n + (r?.result?.details?.wallTimeMs ?? (r?.ended && r.started ? r.ended - r.started : 0)) }, 0)
+	}
+	// A thought can be read as it comes, and stays while you read further up.
 	const away = useContext(Away)
-	const kept = createMemo<Set<string>>(was => new Set(p.list.filter(s => stays(s) || (away() && was.has(s.key))).map(s => s.key)), new Set())
-	const quiet = createMemo(() => p.list.filter(s => s.block.t === 'tool' && !kept().has(s.key)))
-	const folds = () => quiet().length > 1
-	const ms = () => quiet().reduce((n, s) => { const r = run(s); return n + (r?.result?.details?.wallTimeMs ?? (r?.ended && r.started ? r.ended - r.started : 0)) }, 0)
-	const said = () => [...Map.groupBy(quiet(), s => (s.block as Extract<Block, { t: 'tool' }>).name)].map(([n, l]) => { const [v, one, many] = VERB[n] ?? [n.replace(/^mcp__/, '').replace(/_+/g, ' '), 'time', 'times']; return `${v} ${l.length} ${l.length === 1 ? one : many}` }).join(', ')
-	// By key, so a card that stays keeps its place and its state while the steps before it are put away.
-	const cards = (keys: () => string[]) => <For each={keys()}>{k => { let was = byKey().get(k)!; return p.card(() => (was = byKey().get(k) ?? was)) }}</For>
+	const kept = createMemo<string[]>(was => prefs.thinking !== 'live' ? [] : p.list.filter(s => s.block.t === 'thinking' && (going(s) || (away() && was.includes(s.key)))).map(s => s.key), [])
 	return (
-		<>
-			<Show when={folds()}>
-				<section class="st-gather" classList={{ open: open() }}>
-					<button type="button" aria-expanded={open()} onClick={() => setOpen(!open())}>
-						<i aria-hidden="true"><For each={quiet().slice(0, 12).map(s => s.key)}>{() => <s />}</For></i>
-						<b>{quiet().length} steps</b><span>{said()}</span><Show when={ms() > 1000}><small>{duration(ms())}</small></Show><Icon name="chevron-down" size={13} class="turn" />
-					</button>
-					<Show when={open()}><div>{cards(() => p.list.filter(s => !kept().has(s.key)).map(s => s.key))}</div></Show>
-				</section>
-			</Show>
-			{cards(() => (folds() ? p.list.filter(s => kept().has(s.key)) : p.list).map(s => s.key))}
-		</>
+		<section class="work-box" classList={{ open: open() }}>
+			<button type="button" class="work-line" aria-expanded={open()} onClick={() => setOpen(!open())}>
+				<Index each={shown()}>{x => (
+					<span class="work-part" classList={{ bad: x().part.failed, quiet: x().part.name === 'thought' }}>
+						<Work name={x().part.name} live={!!now()} failed={x().part.failed} />
+						{x().part.name === 'thought' ? (now() ? 'Thinking' : 'Thought') : title(x().part.name, !!now())}
+						<b>{x().part.on[0]}</b>
+						<Show when={x().part.failed}>failed</Show>
+						<Show when={x().more}><small>{x().more}</small></Show>
+					</span>
+				)}</Index>
+				<Show when={ms() >= 1000}><time>{duration(ms()).replace(now() ? '.0' : '\0', '')}</time></Show>
+				<Icon name="chevron-down" size={13} class="turn" />
+			</button>
+			{/* By key, so a row keeps its place and its state while more of them come. */}
+			<Show when={open()}><div class="work-in"><For each={p.list.map(s => s.key)}>{k => { let was = byKey().get(k)!; return p.card(() => (was = byKey().get(k) ?? was)) }}</For></div></Show>
+			<Show when={!open()}><For each={kept()}>{k => <Show when={byKey().get(k)}>{s => <Thought text={words(s())} live={going(s())} />}</Show>}</For></Show>
+		</section>
 	)
 }

@@ -2,6 +2,15 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.5 (27 December 2026)
+
+- What omp did now stands in one line under the words it belongs to, with a dotted sign for each kind of work. Failed steps are red even while it is closed. Click it to see every step.
+- What omp says on the way is quieter, and its final answer stands out.
+- Work goes on by itself after an update or a crash, and the session you were in comes back. Quit the app yourself and it stays stopped. This starts with the update after this one.
+- Shift and Enter makes a new line in the message box on the computer. It used to send the message.
+- On the phone, a message's box is only as wide as its text, and the model's name and the context number above the box are no longer cut off with dots.
+- On the phone, warnings in a chat stand in one line again.
+
 ## 0.6.4 (26 December 2026)
 
 - Replies are easier to read, on the computer and on the phone: larger text, more room, clear headings, blue bullets and numbers, calmer tables.

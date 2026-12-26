@@ -436,7 +436,7 @@ export function Composer(p: { v: View }) {
 						aria-label="Message omp"
 						aria-controls="suggest"
 						aria-activedescendant={sug().length ? `sug-${at()}` : undefined}
-						placeholder={p.v.asks.length ? 'Answer above, or say it here' : running() ? 'Add something, or press Esc to stop' : vibeOn(p.v) ? 'Give a direction' : p.v.st?.planModeEnabled ? 'What should be planned?' : 'What next?'}
+						placeholder={p.v.asks.length ? 'Answer above, or say it here' : running() ? wide() ? 'Add something, or press Esc to stop' : 'Add something while omp works' : vibeOn(p.v) ? 'Give a direction' : p.v.st?.planModeEnabled ? 'What should be planned?' : 'What next?'}
 						onInput={input}
 						onKeyDown={keys}
 						onBlur={() => setTimeout(() => setSug([]), 150)}

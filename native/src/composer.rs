@@ -18,6 +18,10 @@ pub fn level_name(l: &str) -> &str {
 
 // ---- small things several screens use ----
 
+/// Enter on its own. egui takes Shift and Enter for the same, but that is a new line.
+pub fn enter(i: &mut InputState) -> bool {
+    !i.events.iter().any(|e| matches!(e, Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)) && i.consume_key(Modifiers::NONE, Key::Enter)
+}
 /// A text field without a frame. Enter is left to whoever holds it; Shift and Enter makes a new line.
 #[allow(clippy::too_many_arguments)]
 pub fn write_in(ui: &mut Ui, kit: &mut Kit, id: Id, text: &mut String, hint: &str, size: f32, width: f32, many: bool) -> text_edit::TextEditOutput {
@@ -192,7 +196,7 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
     }
     let open = !s.hints.is_empty();
     if mine {
-        let take = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        let take = |m: Modifiers, k: Key| ctx.input_mut(|i| if (m, k) == (Modifiers::NONE, Key::Enter) { enter(i) } else { i.consume_key(m, k) });
         if open {
             if take(Modifiers::NONE, Key::ArrowDown) {
                 s.chosen = (s.chosen + 1) % s.hints.len();
@@ -1389,6 +1393,15 @@ pub fn turns(items: &[Item]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shift_and_enter_does_not_send() {
+        let sends = |modifiers| {
+            let mut i = InputState::default();
+            i.events.push(Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers });
+            enter(&mut i)
+        };
+        assert_eq!((sends(Modifiers::NONE), sends(Modifiers::SHIFT)), (true, false));
+    }
     #[test]
     fn finds_what_is_being_typed() {
         assert_eq!(token("/mod", 4), "/mod");

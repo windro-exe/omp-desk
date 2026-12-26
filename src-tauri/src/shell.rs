@@ -21,6 +21,9 @@ impl App {
     pub fn notify(&self, title: &str, body: &str, _tab: &str) {
         let _ = self.0.notification().builder().title(title).body(body).show();
     }
+    pub fn hold(&self, _omp: &tokio::process::Child) {}
+    #[allow(dead_code)]
+    pub fn cut(&self) {}
     /// The page a phone's browser asks for.
     pub fn asset(&self, path: &str) -> Option<Asset> {
         self.0.asset_resolver().get(path.into()).map(|a| Asset { mime: a.mime_type, csp: a.csp_header.unwrap_or_default(), bytes: a.bytes })

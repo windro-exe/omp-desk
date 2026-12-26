@@ -69,7 +69,7 @@ function Editor(p: { n: Note; cwd: string }) {
 	}
 	const undo = () => { keep(p.n.path); act(ask<Draft>('note', { cwd: p.cwd, path: p.n.path }).then(mutate)) }
 	return (
-		<div class="note">
+		<div class="note-page">
 			<h1><Long text={p.n.name} /></h1>
 			<Show when={p.n.text}><p>{p.n.text}</p></Show>
 			<Show when={!file.error} fallback={<p class="empty">{file.error.message}</p>}>

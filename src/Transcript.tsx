@@ -3,11 +3,11 @@ import type { Block, Item } from './convo'
 import { Island, Swarm } from './line'
 import { asks, Markdown } from './Markdown'
 import { Marks } from './Margin'
-import { Magic, Station, Thought } from './parts'
+import { Magic, Thought, Work } from './parts'
 import { copying, offer, quote, selecting, wordsOf } from './Names'
 import { moving, prefs } from './prefs'
 import { ShellCard } from './shell'
-import { Away, isStep, KIND, Notes, notesAt, runFrom, settle, Steps, type Note } from './sides'
+import { Away, isStep, KIND, Notes, notesAt, onTheWay, runFrom, settle, Steps, type Note } from './sides'
 import { act, ask, busy, command, loadOlder, reload, set, setEditorText, toast, wide, type View } from './store'
 import { Picture, ToolCard } from './tools'
 import { compact, Copy, duration, Icon, Menu, money, strip } from './ui'
@@ -37,6 +37,28 @@ export async function goBack(v: View, item: Extract<Item, { k: 'user' }>, type: 
 /** Your message, with the words omp acts on marked. */
 const Said = (p: { text: string }) => <div class="plain"><Magic text={p.text} /></div>
 
+/** Text that wraps leaves its box as wide as it could be; this takes it back to the longest line. */
+function hug(el: HTMLElement) {
+	const row = () => el.closest<HTMLElement>('[data-row]')
+	const look = () => {
+		el.style.width = ''
+		const [box, pad] = [el.getBoundingClientRect(), parseFloat(getComputedStyle(el).paddingRight)]
+		if (el.querySelector('img')) return
+		let end = 0
+		const all = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+		const line = document.createRange()
+		while (all.nextNode()) { line.selectNodeContents(all.currentNode); for (const r of line.getClientRects()) end = Math.max(end, r.right) }
+		if (end && end + pad < box.right - 2) el.style.width = `${Math.ceil(end - box.left + pad) + 1}px`
+	}
+	onMount(() => {
+		let wide = 0
+		const o = new ResizeObserver(([e]) => { if (e.contentRect.width !== wide) (wide = e.contentRect.width, look()) })
+		if (row()) o.observe(row()!)
+		document.fonts?.ready.then(look)
+		onCleanup(() => o.disconnect())
+	})
+}
+
 function UserMessage(p: { v: View; item: Extract<Item, { k: 'user' }> }) {
 	const acts = () => [
 		{ label: 'Edit from here', hint: 'new branch', icon: 'undo-2', apart: true, run: () => act(goBack(p.v, p.item, 'branch')) },
@@ -44,7 +66,7 @@ function UserMessage(p: { v: View; item: Extract<Item, { k: 'user' }> }) {
 	]
 	return (
 		<article class="user" ref={el => offer(el, () => [copying('Copy', textOf(p.item.blocks)), ...acts(), selecting(el.querySelector('.bubble')!)])}>
-			<div class="bubble">
+			<div class="bubble" ref={hug}>
 				<For each={p.item.blocks}>{b => (b.t === 'text' ? <Said text={b.text} /> : b.t === 'image' ? <Picture data={b.data} mime={b.mime} /> : null)}</For>
 			</div>
 			<div class="actions">
@@ -69,8 +91,8 @@ function Thinking(p: { text: string; live: boolean }) {
 	return (
 		<Show when={p.text.trim() || p.live}>
 			<section class="tool thinking" classList={{ live: p.live, open: open() }}>
-				<Show when={p.live} fallback={<Station live={false} />}><Swarm /></Show>
 				<button type="button" class="tool-head" aria-expanded={open()} onClick={() => setTouched(!open())}>
+					<Work name="thought" live={p.live} />
 					<b>{p.live ? 'Thinking' : 'Thought'}</b>
 					<span class="what words"><Show when={!open() && !p.live}>{p.text.replace(/\*\*/g, '').trim().split('\n')[0].slice(0, 110)}</Show></span>
 					<Icon name="chevron-down" size={13} class="turn" />
@@ -88,6 +110,8 @@ function AssistantMessage(p: { v: View; item: Extract<Item, { k: 'assistant' }>;
 	const run = (i: number) => runFrom(p.v.items, p.at, i)
 	/** All of it may be steps that an earlier message already gathers. */
 	const bare = () => !p.item.error && p.item.blocks.length > 0 && p.item.blocks.every((b, i) => isStep(b) && !run(i))
+	/** Words that come after steps stand clear of them. */
+	const after = (i: number) => { const was = p.v.items[p.at - 1]; return isStep(i ? p.item.blocks[i - 1] : was?.k === 'assistant' ? was.blocks.at(-1) : undefined) }
 	/** It ended with a question, and nothing came after it. */
 	const waits = createMemo(() => p.at === p.v.items.length - 1 && !p.item.live && !busy(p.v) && p.item.blocks.at(-1)?.t === 'text' && asks((p.item.blocks.at(-1) as any).text))
 	return (
@@ -100,13 +124,13 @@ function AssistantMessage(p: { v: View; item: Extract<Item, { k: 'assistant' }>;
 							<Show when={run(i)}>{list => (
 								<Steps list={list()} v={p.v} card={s => (
 									<Show when={s().block.t === 'tool'} fallback={<Thinking text={(s().block as any).text} live={!!s().item.live && s().at === s().item.blocks.length - 1} />}>
-										<ToolCard call={s().block as any} run={p.v.tools[(s().block as any).id]} live={busy(p.v) && s().item === p.v.items.findLast(x => x.k === 'assistant')} agents={p.v.agents} />
+										<ToolCard within call={s().block as any} run={p.v.tools[(s().block as any).id]} live={busy(p.v) && s().item === p.v.items.findLast(x => x.k === 'assistant')} agents={p.v.agents} />
 									</Show>
 								)} />
 							)}</Show>
 						</Match>
 						<Match when={b().t === 'text' && (b() as any).text}>
-							<Markdown text={(b() as any).text} />
+							<Markdown text={(b() as any).text} class={`${onTheWay(p.v.items, p.at, i) ? 'way' : ''} ${after(i) ? 'after' : ''}`} />
 						</Match>
 						<Match when={b().t === 'thinking'}>
 							<Thinking text={(b() as any).text} live={!!p.item.live && i === p.item.blocks.length - 1} />

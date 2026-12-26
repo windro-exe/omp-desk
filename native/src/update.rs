@@ -234,7 +234,9 @@ fn restart(ctx: &Context) {
     match swap() {
         Ok(()) => {
             #[cfg(windows)]
-            crate::tray::QUIT.store(true, std::sync::atomic::Ordering::Relaxed);
+            for on in [&crate::tray::BACK, &crate::tray::QUIT] {
+                on.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             ctx.request_repaint();
         }
         Err(e) => {
@@ -317,7 +319,7 @@ pub fn page(ui: &mut Ui, kit: &mut Kit, d: &crate::desk::Desk, w: f32) {
     let (title, says) = match (step, &new) {
         (Step::Get, _) => ("On its way".into(), format!("{} of {}", mb(done), mb(size))),
         (Step::Check, _) => ("Looking for a new version".into(), String::new()),
-        (Step::Ready, _) if working > 0 => ("Ready when you are".into(), format!("omp is still working in {working} {}. A restart stops that.", if working == 1 { "session" } else { "sessions" })),
+        (Step::Ready, _) if working > 0 => ("Ready when you are".into(), format!("omp is working in {working} {}. It goes on after the restart.", if working == 1 { "session" } else { "sessions" })),
         (Step::Ready, _) => ("Restarting".into(), String::new()),
         (Step::Failed, None) => ("Could not look".into(), error.clone()),
         (Step::Failed, _) => ("A new version is here".into(), error.clone()),

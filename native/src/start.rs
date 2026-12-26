@@ -290,7 +290,7 @@ impl Start {
             child.set_clip_rect(area.expand2(vec2(4.0, 2.0)));
             let id = Id::unique("first message");
             // Enter sends before the field could take it for a new line.
-            if ctx.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            if ctx.memory(|m| m.has_focus(id)) && ui.input_mut(crate::composer::enter) {
                 go |= ready;
             }
             let res = ScrollArea::vertical().id_salt("first").max_height(area.height().max(21.0)).show(&mut child, |ui| write_in(ui, kit, id, &mut self.text, hint, 14.0, w - 44.0, true)).inner.response;

@@ -154,10 +154,10 @@ fn run_from(items: &[Item], i: usize, b: usize, tools: &str, thinking: &str) -> 
         return None;
     }
     let (mut out, mut i, mut b) = (vec![], i, b);
-    while let Some((blocks, failed)) = of(i) {
+    'run: while let Some((blocks, failed)) = of(i) {
         while let Some(x) = blocks.get(b) {
             if !step(Some(x)) {
-                return Some(out);
+                break 'run;
             }
             if !matches!(x, Block::Text(_)) {
                 out.push((i, b));
@@ -169,23 +169,53 @@ fn run_from(items: &[Item], i: usize, b: usize, tools: &str, thinking: &str) -> 
         }
         (i, b) = (i + 1, 0);
     }
-    Some(out)
+    // A message often starts with a text that is still empty.
+    (!out.is_empty()).then_some(out)
 }
-fn verb(name: &str, n: usize) -> String {
-    let (v, one, many) = match name {
-        "read" => ("read", "file", "files"),
-        "grep" => ("searched", "time", "times"),
-        "ast_grep" => ("searched code", "time", "times"),
-        "glob" => ("looked for files", "time", "times"),
-        "edit" | "ast_edit" => ("edited", "file", "files"),
-        "bash" => ("ran", "command", "commands"),
-        "write" => ("wrote", "file", "files"),
-        "web_search" => ("searched the web", "time", "times"),
-        "todo" => ("updated the todos", "time", "times"),
-        "eval" => ("ran code", "time", "times"),
-        _ => (name.strip_prefix("mcp__").unwrap_or(name), "time", "times"),
-    };
-    format!("{} {n} {}", v.replace("__", " ").replace('_', " "), if n == 1 { one } else { many })
+/// Words on the way: omp went on working after them. What it says last is the answer.
+fn on_the_way(items: &[Item], i: usize, b: usize) -> bool {
+    let mut skip = b + 1;
+    for item in &items[i..] {
+        let Kind::Assistant { blocks, .. } = &item.kind else { return false };
+        if blocks.iter().skip(skip).any(|b| matches!(b, Block::Tool { .. })) {
+            return true;
+        }
+        skip = 0;
+    }
+    false
+}
+/// What the line says about one kind of work: how often, and on what.
+#[derive(Debug, PartialEq)]
+struct Part {
+    name: String,
+    on: Vec<String>,
+    n: usize,
+    failed: bool,
+}
+impl Part {
+    fn more(&self, rest: usize) -> String {
+        match self.on.len() - 1 + rest {
+            0 if self.n > 1 => format!("{} times", self.n),
+            0 => String::new(),
+            n => format!("and {n} more"),
+        }
+    }
+}
+/// Each kind of work once, in the order it came. What failed stands for itself.
+fn parts(calls: impl Iterator<Item = (String, String, bool)>) -> Vec<Part> {
+    let mut out: Vec<Part> = vec![];
+    for (name, on, failed) in calls {
+        match out.iter_mut().find(|p| p.name == name && p.failed == failed) {
+            Some(p) => {
+                p.n += 1;
+                if !p.on.contains(&on) {
+                    p.on.push(on);
+                }
+            }
+            None => out.push(Part { name, on: vec![on], n: 1, failed }),
+        }
+    }
+    out
 }
 
 /// What a row of the transcript needs to know about the rest.
@@ -205,14 +235,15 @@ impl Talk<'_> {
         }
     }
     /// The step that is under way, or that shows how the last one went.
-    fn one(&self, ui: &mut Ui, kit: &mut Kit, i: usize, b: usize) {
+    fn one(&self, ui: &mut Ui, kit: &mut Kit, i: usize, b: usize, within: Option<f32>) {
+        let w = within.unwrap_or(self.w);
         let (blocks, live) = self.blocks(i);
         match &blocks[b] {
             // By time: the key changes when the message ends.
-            Block::Thinking(t) => thinking(ui, kit, &format!("{}:{b}", self.v.convo.items[i].at), t, live && b + 1 == blocks.len(), self.thinking, self.w, self.place),
+            Block::Thinking(t) => thinking(ui, kit, &format!("{}:{b}", self.v.convo.items[i].at), t, live && b + 1 == blocks.len(), self.thinking, w, self.place),
             block => {
                 if let Some(c) = Call::of(block, &self.v.convo.tools, &self.v.agents, self.v.busy() && self.last == Some(i)) {
-                    card::tool(ui, kit, c, self.tools, self.w, self.place);
+                    card::tool(ui, kit, c, self.tools, within.is_some(), w, self.place);
                 }
             }
         }
@@ -237,61 +268,109 @@ fn unfold(ui: &mut Ui, kit: &mut Kit, key: &str, open: bool, w: f32, draw: impl 
     kit.kept.tall.insert(key.into(), (0, tall));
     ui.allocate_space(vec2(w, tall * k));
 }
-/// Steps that follow each other, as one. What failed stays in sight, and so do the last command and whatever is going on.
+/// Steps that follow each other, as one line under the words they belong to. It opens to every one of them.
 fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
     let look = kit.look;
-    let tool = |(i, b): (usize, usize)| if let Block::Tool { id, name, .. } = &t.blocks(i).0[b] { Some((id.as_str(), name.as_str(), t.v.convo.tools.get(id))) } else { None };
-    let last = list.iter().rfind(|s| tool(**s).is_some());
-    let key = |s: (usize, usize)| format!("{}:{}", t.v.convo.items[s.0].at, s.1);
-    let own = |s: (usize, usize)| match tool(s) {
-        Some((_, name, run)) => card::failed(run) || Some(&s) == last && (name == "bash" || run.is_none_or(|r| r.state != Step::Done)),
-        None => { let (blocks, live) = t.blocks(s.0); live && s.1 + 1 == blocks.len() }
+    let block = |s: (usize, usize)| &t.blocks(s.0).0[s.1];
+    let run = |s: (usize, usize)| if let Block::Tool { id, .. } = block(s) { t.v.convo.tools.get(id) } else { None };
+    let going = |s: &(usize, usize)| match block(*s) {
+        Block::Tool { .. } => run(*s).map_or(t.v.busy() && t.last == Some(s.0), |r| matches!(r.state, Step::Running | Step::Waiting)),
+        _ => { let (blocks, live) = t.blocks(s.0); live && s.1 + 1 == blocks.len() }
     };
-    if kit.kept.away {
-        kit.kept.held.extend(list.iter().filter(|s| own(**s)).map(|s| key(*s)));
+    let call = |s: (usize, usize)| if let Block::Tool { name, args, raw, .. } = block(s) {
+        let on = card::summary(name, args, raw);
+        let on = if card::on_file(name) { crate::desk::name_of(&on).to_string() } else { on.lines().next().unwrap_or_default().split("  in  ").next().unwrap_or_default().trim().to_string() };
+        Some((name.clone(), on, card::failed(run(s))))
+    } else { None };
+    let now = list.iter().rfind(|s| going(s)).copied();
+    let thought = |s: (usize, usize)| if let Block::Thinking(x) = block(s) { x.replace("**", "") } else { String::new() };
+    let all: Vec<_> = list.iter().filter_map(|s| call(*s)).collect();
+    let mut said = match now {
+        Some(s) => parts(call(s).into_iter()),
+        None => parts(all.into_iter()),
+    };
+    // Thinking is only named when there was nothing else.
+    if said.is_empty() {
+        let first = thought(now.unwrap_or(list[0])).trim().lines().next().unwrap_or_default().chars().take(160).collect();
+        said.push(Part { name: "thought".into(), on: vec![if now.is_some() { String::new() } else { first }], n: 1, failed: false });
     }
-    let kept: Vec<_> = list.iter().copied().filter(|s| own(*s) || kit.kept.held.contains(&key(*s))).collect();
-    let stays = |s: (usize, usize)| kept.contains(&s);
-    let quiet: Vec<_> = list.iter().copied().filter(|s| tool(*s).is_some() && !stays(*s)).collect();
-    let folds = quiet.len() > 1;
-    if folds {
-        let key = format!("steps {}", tool(quiet[0]).expect("a tool").0);
-        let open = kit.is_open(&key, false);
-        let (_, r) = ui.allocate_space(vec2(t.w, 40.0));
-        let hit = press(ui, r, &key, "Steps");
-        // The dots stand in rows of three, as many as there were steps.
-        let n = quiet.len().min(12);
-        for k in 0..n {
-            let rows = n.div_ceil(3);
-            let (row, col) = (k / 3, k % 3);
-            let in_row = (n - row * 3).min(3);
-            let at = pos2(r.min.x + 14.0 + (col as f32 - (in_row as f32 - 1.0) / 2.0) * 8.0, r.center().y + (row as f32 - (rows as f32 - 1.0) / 2.0) * 8.0);
-            ui.painter().circle_filled(at, 2.5, if hit.hovered() { look.fg } else { look.ink2 });
+    let key = format!("steps {}", list.iter().find_map(|s| if let Block::Tool { id, .. } = block(*s) { Some(id.clone()) } else { None }).unwrap_or_else(|| format!("{}:{}", t.v.convo.items[list[0].0].at, list[0].1)));
+    let open = kit.is_open(&key, false);
+
+    let (_, r) = ui.allocate_space(vec2(t.w, 38.0));
+    let plate = Rect::from_min_max(pos2(r.min.x + 30.0, r.min.y), pos2(r.max.x + 10.0, r.max.y));
+    let under = ui.painter().add(Shape::Noop);
+    let hit = press(ui, plate, &key, "Steps");
+    let (y, right) = (r.center().y, r.max.x);
+    let ms: f64 = match now.and_then(run) {
+        Some(r) => r.started.map_or(0.0, |a| ((crate::convo::now_ms() - a) / 1000.0).floor() * 1000.0),
+        None => list.iter().map(|s| card::took(run(*s))).sum(),
+    };
+    let time = if ms > 1000.0 || now.is_some() && ms >= 1000.0 { duration(ms).replace(if now.is_some() { ".0" } else { "\0" }, "") } else { String::new() };
+    arrow(ui, pos2(right - 6.0, y), open, hit.id, if hit.hovered() { look.fg } else { look.ink3 });
+    let time_w = ui.painter().text(pos2(right - 20.0, y), Align2::RIGHT_CENTER, &time, sans(12.25), look.ink3).width();
+
+    const FONT: f32 = 13.6;
+    let size = |ui: &Ui, text: &str| if text.is_empty() { 0.0 } else { wide(ui.painter(), text, sans(FONT)) + 7.0 };
+    let word = |p: &Part| if p.name == "thought" { if now.is_some() { "Thinking".into() } else { "Thought".into() } } else { card::title(&p.name, now.is_some()) };
+    let need = |ui: &Ui, p: &Part, rest: usize| 23.0 + size(ui, &word(p)) + size(ui, &p.on[0]).min(280.0) + size(ui, &p.more(rest)) + if p.failed { size(ui, "failed") } else { 0.0 } + 14.0;
+    let room = right - 20.0 - time_w - 14.0 - (r.min.x + 40.0);
+    // What does not fit is counted at the end. A failure is the last to go.
+    let mut rest = 0;
+    while said.len() > 1 && said.iter().enumerate().map(|(i, p)| need(ui, p, if i + 1 == said.len() { rest } else { 0 })).sum::<f32>() > room {
+        let i = said.iter().position(|p| !p.failed).unwrap_or(0);
+        rest += said.remove(i).n;
+    }
+    let mut x = r.min.x + 40.0;
+    let end = x + room;
+    let beat = now.map(|_| kit.beat());
+    for (i, p) in said.iter().enumerate() {
+        let more = p.more(if i + 1 == said.len() { rest } else { 0 });
+        let ink = if p.failed { look.bad } else { look.ink2 };
+        art::work(ui.painter(), pos2(x + 7.5, y), if p.failed { "failed" } else { &p.name }, if beat.is_some() { look.accent } else { ink }, beat);
+        x = ui.painter().text(pos2(x + 23.0, y), Align2::LEFT_CENTER, word(p), sans(FONT), ink).max.x + 7.0;
+        let tail = size(ui, &more) + if p.failed { size(ui, "failed") } else { 0.0 };
+        let wide = if said.len() == 1 { end - x - tail } else { 280.0 };
+        let quiet = p.name == "thought";
+        if !p.on[0].is_empty() {
+            x = cut(ui.painter(), pos2(x, y), &p.on[0], sans(FONT), if p.failed { look.bad } else if quiet { look.ink3 } else { look.fg }, wide).max.x + 7.0;
         }
-        let mut said: Vec<(&str, usize)> = vec![];
-        let mut ms = 0.0;
-        for s in &quiet {
-            let (_, name, run) = tool(*s).expect("a tool");
-            ms += card::took(run);
-            match said.iter_mut().find(|x| x.0 == name) {
-                Some(x) => x.1 += 1,
-                None => said.push((name, 1)),
+        for (text, ink) in [(if p.failed { "failed" } else { "" }, look.bad), (more.as_str(), look.ink3)] {
+            if !text.is_empty() {
+                x = ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, text, sans(FONT), ink).max.x + 7.0;
             }
         }
-        let said = said.iter().map(|(n, k)| verb(n, *k)).collect::<Vec<_>>().join(", ");
-        let y = r.center().y;
-        let x = ui.painter().text(pos2(r.min.x + 40.0, y), Align2::LEFT_CENTER, format!("{} steps", quiet.len()), mid(14.0), look.fg).max.x;
-        let time = if ms > 1000.0 { duration(ms) } else { String::new() };
-        let tw = wide(ui.painter(), &time, sans(12.25));
-        let x = cut(ui.painter(), pos2(x + 10.0, y), &said, sans(14.0), look.ink2, r.max.x - x - tw - 50.0).max.x;
-        ui.painter().text(pos2(x + 10.0, y), Align2::LEFT_CENTER, time, sans(12.25), look.ink3);
-        arrow(ui, pos2(r.max.x - 8.0, y), open, hit.id, look.ink3);
-        if hit.clicked() {
-            kit.turn(&key, !open);
-        }
-        unfold(ui, kit, &key, open, t.w, |ui, kit| list.iter().filter(|s| !stays(**s)).for_each(|s| t.one(ui, kit, s.0, s.1)));
+        x += 14.0;
     }
-    list.iter().filter(|s| !folds || stays(**s)).for_each(|s| t.one(ui, kit, s.0, s.1));
+    if hit.clicked() {
+        kit.turn(&key, !open);
+    }
+    unfold(ui, kit, &key, open, t.w, |ui, kit| {
+        let at = ui.cursor().min;
+        let w = t.w - 25.0;
+        let mut c = ui.new_child(UiBuilder::new().id_salt("in").max_rect(Rect::from_min_size(at + vec2(25.0, 0.0), vec2(w, f32::INFINITY))));
+        list.iter().for_each(|s| t.one(&mut c, kit, s.0, s.1, Some(w)));
+        let tall = c.cursor().min.y - at.y + 6.0;
+        ui.allocate_space(vec2(t.w, tall));
+    });
+    let end = ui.cursor().min.y;
+    if open || end > plate.max.y || hit.hovered() {
+        ui.painter().set(under, Shape::rect_filled(plate.with_max_y(end.max(plate.max.y)), 12.0, crate::theme::blend(look.bg, look.lift, 0.75)));
+    }
+    // A thought can be read as it comes, and stays while you read further up.
+    if !open && t.thinking == "live" {
+        for s in list.iter().filter(|s| matches!(block(**s), Block::Thinking(_))) {
+            let id = format!("{}:{}", t.v.convo.items[s.0].at, s.1);
+            let live = going(s);
+            if live && kit.kept.away {
+                kit.kept.held.insert(id.clone());
+            }
+            if live || kit.kept.held.contains(&id) {
+                musing(ui, kit, &thought(*s), live, (t.w - 40.0).min(520.0));
+                ui.add_space(8.0);
+            }
+        }
+    }
 }
 
 /// What omp turns over in its head: a question, code, itself, an idea. Its dots keep rearranging themselves.
@@ -324,16 +403,13 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
     let id = format!("card {key}");
     let held = mode == "live" && kit.kept.held.contains(key);
     let open = kit.is_open(&id, mode == "open" || mode == "live" && live || held);
-    let top = ui.cursor().min;
     let (_, r) = ui.allocate_space(vec2(w, 36.0));
     let y = r.center().y;
     let hit = press(ui, r.with_min_x(r.min.x + 34.0), key, "Thought");
-    card::track(ui, look, r);
-    if live { swarm(ui, kit, pos2(r.min.x + 14.0, y)) } else { card::station(ui, kit, pos2(r.min.x + 14.0, y), false, false) }
-    let x = ui.painter().text(pos2(r.min.x + 40.0, y), Align2::LEFT_CENTER, if live { "Thinking" } else { "Thought" }, sans(14.0), if hit.hovered() || open { look.fg } else { look.ink2 }).max.x;
+    let x = card::head(ui, kit, r, "thought", if live { "Thinking" } else { "Thought" }, live, false, hit.hovered() || open);
     let bare = text.replace("**", "");
     if !open && !live {
-        cut(ui.painter(), pos2(x + 8.0, y), &bare.trim().lines().next().unwrap_or_default().chars().take(110).collect::<String>(), sans(14.0), look.ink3, r.max.x - x - 40.0);
+        cut(ui.painter(), pos2(x, y), &bare.trim().lines().next().unwrap_or_default().chars().take(160).collect::<String>(), sans(14.0), look.ink3, r.max.x - x - 24.0);
     }
     if hit.hovered() || hit.has_focus() {
         arrow(ui, pos2(r.max.x - 8.0, y), open, hit.id, look.ink3);
@@ -346,24 +422,28 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
     }
     let wide = (w - 40.0).min(520.0);
     if live || held {
-        // The newest letters are still signs; they settle into words as the thought goes on.
-        let n = bare.chars().count();
-        let from = bare.char_indices().nth(n.saturating_sub(if kit.moving && live { 18 } else { 0 })).map_or(bare.len(), |c| c.0);
-        let mut job = say(&bare[..from], sans(14.0), 21.0, look.ink2, wide);
-        let t = (kit.beat() * 14.0) as usize;
-        for (i, c) in bare[from..].chars().enumerate() {
-            let set = if "iljtfr.,' ".contains(c) { ".:·" } else { "-=+*/<{%#π" };
-            let mut h = (t * 31 + i * 17) ^ (t >> 2);
-            h = h.wrapping_mul(2654435761) >> 7;
-            let sign = if c == '\n' { '\n' } else if c == ' ' { ' ' } else { set.chars().nth(h % set.chars().count()).unwrap_or('·') };
-            job.append(&sign.to_string(), 0.0, TextFormat { font_id: mono(12.0), line_height: Some(21.0), color: crate::theme::blend(look.ink2, look.accent, i as f32 * 0.05).gamma_multiply(1.0 - i as f32 * 0.03), ..Default::default() });
-        }
-        words(ui, kit, job, 40.0);
+        musing(ui, kit, &bare, live, wide);
     } else {
         reply(ui, kit, text, 40.0, wide, card::note_ink(look), place);
     }
     ui.add_space(12.0);
-    card::track(ui, look, Rect::from_min_max(pos2(top.x, top.y + 36.0), pos2(top.x + w, ui.cursor().min.y)));
+}
+/// A thought as it comes.
+fn musing(ui: &mut Ui, kit: &mut Kit, bare: &str, live: bool, wide: f32) {
+    let look = kit.look;
+    // The newest letters are still signs; they settle into words as the thought goes on.
+    let n = bare.chars().count();
+    let from = bare.char_indices().nth(n.saturating_sub(if kit.moving && live { 18 } else { 0 })).map_or(bare.len(), |c| c.0);
+    let mut job = say(&bare[..from], sans(14.0), 21.0, look.ink2, wide);
+    let t = (kit.beat() * 14.0) as usize;
+    for (i, c) in bare[from..].chars().enumerate() {
+        let set = if "iljtfr.,' ".contains(c) { ".:·" } else { "-=+*/<{%#π" };
+        let mut h = (t * 31 + i * 17) ^ (t >> 2);
+        h = h.wrapping_mul(2654435761) >> 7;
+        let sign = if c == '\n' { '\n' } else if c == ' ' { ' ' } else { set.chars().nth(h % set.chars().count()).unwrap_or('·') };
+        job.append(&sign.to_string(), 0.0, TextFormat { font_id: mono(12.0), line_height: Some(21.0), color: crate::theme::blend(look.ink2, look.accent, i as f32 * 0.05).gamma_multiply(1.0 - i as f32 * 0.03), ..Default::default() });
+    }
+    words(ui, kit, job, 40.0);
 }
 
 // ---- messages ----
@@ -561,7 +641,12 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
         }
         match block {
             Block::Text(x) if !x.is_empty() => {
-                ui.add_space(10.0);
+                let items = &t.v.convo.items;
+                let way = on_the_way(items, i, b);
+                let step = |b: Option<&Block>| is_step(b, t.tools, t.thinking);
+                let after = if b > 0 { step(blocks.get(b - 1)) } else { i.checked_sub(1).is_some_and(|i| step(t.blocks(i).0.last())) };
+                ui.add_space(if !after { 10.0 } else if way { 14.0 } else { 26.0 });
+                let ink = if way { Ink { text: crate::theme::blend(look.fg, look.ink2, 0.75), size: 14.6, line: 23.4, face: "" } } else { ink };
                 let last = crate::pen::reply_to(ui, kit, x, 40.0, t.w - 40.0, ink, t.place);
                 if *live && b + 1 == blocks.len() {
                     // Where the next word will stand.
@@ -577,7 +662,7 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
             }
             Block::Image { data, mime } => picture(ui, kit, data, mime, 40.0, t.w - 40.0),
             Block::Text(_) => {}
-            _ => t.one(ui, kit, i, b),
+            _ => t.one(ui, kit, i, b, None),
         }
     }
     if let Some(e) = error {
@@ -834,6 +919,7 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
                 (item.rev, w as i32, kit.kept.turns, roomy, (room * 100.0) as i32, t.last == Some(i), &p.tools, &p.thinking, v.busy()).hash(&mut h);
                 if let Kind::Assistant { blocks, live, .. } = &item.kind {
                     live.hash(&mut h);
+                    blocks.iter().rposition(|b| matches!(b, Block::Text(_))).map(|b| on_the_way(items, i, b)).hash(&mut h);
                     // What stands in this row may belong to the messages after it.
                     let mut j = i;
                     let mut more: Option<&Vec<Block>> = Some(blocks);
@@ -1261,6 +1347,20 @@ mod tests {
         let items = [said("a", vec![tool("read")], Some("no".into())), said("b", vec![tool("grep")], None)];
         assert_eq!((run_from(&items, 0, 0, "preview", "live").unwrap().len(), run_from(&items, 1, 0, "preview", "live").unwrap().len()), (1, 1));
         assert!(run_from(&items, 0, 0, "open", "live").is_none());
+        assert!(run_from(&[said("a", vec![Block::Text(String::new())], None)], 0, 0, "preview", "live").is_none());
+    }
+    #[test]
+    fn the_line_names_each_kind_of_work_once() {
+        let call = |n: &str, on: &str, bad: bool| (n.to_string(), on.to_string(), bad);
+        let p = parts([call("read", "a.rs", false), call("bash", "npm test", true), call("read", "b.rs", false), call("bash", "npm test", false), call("bash", "npm test", false)].into_iter());
+        assert_eq!(p.iter().map(|p| (p.name.as_str(), p.more(0), p.failed)).collect::<Vec<_>>(), [("read", "and 1 more".into(), false), ("bash", String::new(), true), ("bash", "2 times".into(), false)]);
+        assert_eq!(p[0].more(2), "and 3 more");
+    }
+    #[test]
+    fn the_last_words_are_the_answer() {
+        let text = |t: &str| Block::Text(t.into());
+        let items = [said("a", vec![text("let me look"), tool("read")], None), said("b", vec![text("one more")], None), said("c", vec![tool("grep")], None), said("d", vec![Block::Thinking("x".into()), text("done")], None)];
+        assert!(on_the_way(&items, 0, 0) && on_the_way(&items, 1, 0) && !on_the_way(&items, 3, 1));
     }
     #[test]
     fn magic_words_stand_alone() {

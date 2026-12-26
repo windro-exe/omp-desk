@@ -51,6 +51,18 @@ export function Thought(p: { text: string; live?: boolean }) {
 	return <p class="thought">{p.text.slice(0, cut())}<span ref={tail} class="unsettled"><Index each={[...p.text.slice(cut())]}>{(c, i) => <i data-c="·" style={{ '--i': i }}>{c()}</i>}</Index></span></p>
 }
 
+const WORK: Record<string, string[]> = {
+	failed: ['10001', '01010', '00100', '01010', '10001'], read: ['11111', '00000', '11110', '00000', '11100'], run: ['10000', '01000', '00100', '01000', '10011'],
+	edit: ['00011', '00111', '01110', '11100', '11000'], find: ['01100', '10010', '10010', '01100', '00011'], thought: ['01110', '10001', '10001', '10001', '01110'], other: ['00100', '01110', '11111', '01110', '00100'],
+}
+const LIKE: Record<string, string> = { bash: 'run', eval: 'run', ast_edit: 'edit', write: 'edit', grep: 'find', ast_grep: 'find', glob: 'find', web_search: 'find' }
+/** What kind of work a step was, in dots. While it goes on they swell one after the other. */
+export const Work = (p: { name: string; live?: boolean; failed?: boolean }) => (
+	<svg class="work" classList={{ live: p.live, bad: p.failed }} viewBox="0 0 15 15" aria-hidden="true">
+		<For each={WORK[p.failed ? 'failed' : (LIKE[p.name] ?? p.name)] ?? WORK.other}>{(row, y) => <For each={[...row]}>{(c, x) => c === '1' && <circle cx={x() * 3 + 1.5} cy={y() * 3 + 1.5} r="1.28" style={{ '--i': x() + y() }} />}</For>}</For>
+	</svg>
+)
+
 /** Two rings run off the dot of a step that is under way. */
 export const Station = (p: { live: boolean }) => (
 	<i class="station" aria-hidden="true" ref={el => beat(() => p.live, t => (el.style.setProperty('--a', ((t / 1.5) % 1 * 0.95).toFixed(2)), el.style.setProperty('--b', ((t / 1.5 + 0.5) % 1 * 0.95).toFixed(2))))} />

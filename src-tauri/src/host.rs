@@ -50,6 +50,8 @@ struct Tab {
     stdin: mpsc::UnboundedSender<String>,
     ready: bool,
     busy: bool,
+    /// Told to go on where it was cut off, and not yet at work again.
+    back: bool,
     /// How its last answer ended, when that was not the usual way: with an error, or stopped by you.
     cut: Option<Result<(), String>>,
     title: Option<String>,
@@ -134,6 +136,8 @@ pub struct Host {
     alerts: Mutex<VecDeque<Value>>,
     /// The kinds of alerts that are switched off in the settings.
     muted: Mutex<HashSet<String>>,
+    /// The sessions at work, as last written down. `None` once the app is on its way out.
+    at_work: Mutex<Option<Value>>,
 }
 
 struct Config {
@@ -191,6 +195,18 @@ impl Config {
 
 fn err(e: impl ToString) -> String {
     e.to_string()
+}
+
+/// What omp was doing, for the next start. Gone once you quit the app yourself.
+fn unfinished() -> PathBuf {
+    sessions::agent_dir().join("desk-unfinished.json")
+}
+type Place = (String, String);
+/// The sessions that were at work and the one on show, as far as they still exist.
+fn cut_off(saved: &[u8]) -> (Vec<Place>, Option<Place>) {
+    let saved: Value = serde_json::from_slice(saved).unwrap_or_default();
+    let place = |v: &Value| Some((v["cwd"].as_str()?.to_string(), v["path"].as_str()?.to_string())).filter(|(cwd, path)| Path::new(cwd).is_dir() && Path::new(path).is_file());
+    (saved["work"].as_array().into_iter().flatten().filter_map(place).collect(), place(&saved["front"]))
 }
 
 /// omp on this computer. Looked for each time, as it may be installed while the app runs.
@@ -319,6 +335,7 @@ impl Host {
             next: AtomicU64::new(now_ms().max(1)),
             alerts: Default::default(),
             muted: Default::default(),
+            at_work: Mutex::new(Some(json!([]))),
         });
         if host.config.lock().unwrap().remote {
             let _ = host.set_remote(true).await;
@@ -445,6 +462,49 @@ impl Host {
 
     fn announce(&self) {
         self.broadcast(&json!({ "ev": "tabs", "tabs": self.tabs_json() }));
+        let now: Value = self.tabs.lock().unwrap().values().filter(|t| (t.busy || t.back) && !t.service).filter_map(|t| Some(json!({ "cwd": t.cwd, "path": t.path.as_ref()? }))).collect();
+        let mut last = self.at_work.lock().unwrap();
+        if last.as_ref().is_some_and(|l| *l != now) {
+            let _ = std::fs::write(unfinished(), json!({ "work": now }).to_string());
+            *last = Some(now);
+        }
+    }
+
+    /// The app ends. `front` is the session on show when it comes right back: then what works is cut off as it stands,
+    /// which omp can go on from. Its own way out would write down that you stopped it.
+    #[allow(dead_code)] // the web app has no update of its own
+    pub fn leave(&self, back: bool, front: Option<(String, String)>) {
+        let work = self.at_work.lock().unwrap().take().unwrap_or_default();
+        if !back {
+            let _ = std::fs::remove_file(unfinished());
+            return;
+        }
+        let front = front.map(|(cwd, path)| json!({ "cwd": cwd, "path": path }));
+        let _ = std::fs::write(unfinished(), json!({ "work": work, "front": front }).to_string());
+        self.app.cut();
+    }
+
+    /// Goes on with what an update or a crash cut off. Returns the session to show, and how many are at work again.
+    #[allow(dead_code)]
+    pub fn carry_on(self: &Arc<Self>) -> (Option<(String, String, Option<String>)>, usize) {
+        let (work, front) = cut_off(&std::fs::read(unfinished()).unwrap_or_default());
+        let _ = std::fs::remove_file(unfinished());
+        let mut on = vec![];
+        for (cwd, path) in work {
+            let Ok(tab) = self.open(&cwd, Some(&path), false, false) else { continue };
+            if let Some(t) = self.tabs.lock().unwrap().get_mut(&tab) {
+                t.back = true;
+                let _ = t.stdin.send(json!({ "id": "host", "type": "prompt", "message": "/desk-restore" }).to_string());
+            }
+            on.push((cwd, path, Some(tab)));
+        }
+        self.announce();
+        let n = on.len();
+        let shown = match front {
+            Some((cwd, path)) => Some(on.into_iter().find(|o| o.1 == path).unwrap_or((cwd, path, None))),
+            None => on.into_iter().next(),
+        };
+        (shown, n)
     }
 
     /// At the computer Windows says it, unless you are looking at that session. The phone is told once you are not using omp here.
@@ -515,6 +575,8 @@ impl Host {
             .spawn()
             .map_err(|e| format!("Could not start omp ({}): {e}", omp().display()))?;
 
+        self.app.hold(&child);
+
         let id = format!("t{}", self.next.fetch_add(1, Ordering::Relaxed));
         let (stdin, mut lines) = mpsc::unbounded_channel::<String>();
         let mut pipe = child.stdin.take().expect("piped");
@@ -546,6 +608,7 @@ impl Host {
                 stdin,
                 ready: false,
                 busy: false,
+                back: false,
                 cut: None,
                 title: None,
                 asks: Default::default(),
@@ -621,6 +684,7 @@ impl Host {
             match kind.as_str() {
                 "agent_start" => {
                     changed = !std::mem::replace(&mut t.busy, true);
+                    t.back = false;
                     over = changed;
                 }
                 "message_end" if frame["message"]["role"] == "assistant" => {
@@ -1297,6 +1361,16 @@ mod tests {
         for bad in ["", "ftp://a.b", "javascript:alert(1)", "https://me:pw@a.b", "https://a.b/path", "https://a.b/#k=x", "two words"] {
             assert!(origin(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_what_still_exists_goes_on() {
+        let (dir, file) = (std::env::temp_dir(), std::env::current_exe().unwrap());
+        let real = json!({ "cwd": dir, "path": file });
+        let saved = json!({ "work": [real, { "cwd": dir, "path": "/gone.jsonl" }, { "cwd": dir }], "front": real }).to_string();
+        let (work, front) = cut_off(saved.as_bytes());
+        assert_eq!((work.len(), work.first().cloned()), (1, front));
+        assert_eq!(cut_off(b"half a fi"), (vec![], None));
     }
 
     #[test]

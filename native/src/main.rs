@@ -138,6 +138,18 @@ impl App {
         if !guest {
             hand.with(|d| begin(&cc.egui_ctx, d));
         }
+        if step.is_none() {
+            let _in = rt.enter();
+            let (shown, working) = hand.host.carry_on();
+            hand.with(|d| {
+                if let Some((cwd, path, tab)) = shown {
+                    hand.open_session(d, Some(&path), &cwd, tab.as_deref());
+                }
+                if working > 0 {
+                    d.toast(if working == 1 { "omp goes on where it was cut off.".into() } else { format!("omp goes on in {working} sessions.") }, Level::Info);
+                }
+            });
+        }
         let look = theme::look(&prefs.theme, &prefs.accent, &[]);
         dress(&cc.egui_ctx, &look);
         fonts::set(&cc.egui_ctx, &prefs.sans, &prefs.mono);
@@ -300,6 +312,11 @@ impl eframe::App for App {
         let now = self.hand.desk.lock().unwrap().prefs.clone();
         if now != self.saved {
             let _ = now.save();
+        }
+        let front = self.hand.desk.lock().unwrap().now().filter(|_| !self.home).and_then(|v| Some((v.cwd.clone(), v.path.clone()?)));
+        // The setup's window must not throw away what the app it replaces has just written down.
+        if !self.guest {
+            self.hand.host.leave(tray::BACK.load(Ordering::Relaxed), front);
         }
         install::stop();
         if self.setup.as_ref().is_some_and(|s| s.step == setup::Step::Gone) {
