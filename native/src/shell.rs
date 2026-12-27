@@ -119,7 +119,7 @@ fn sign(kind: &str) -> Option<std::path::PathBuf> {
     let (rows, ink): (&[&str], [u8; 3]) = match kind {
         "done" => (TICK, [0x7f, 0xc9, 0x8b]),
         "error" => (CROSS, [0xf0, 0x7a, 0x74]),
-        "approve" => (PI, [0x4c, 0x9d, 0xff]),
+        "approve" | "update" => (PI, [0x4c, 0x9d, 0xff]),
         _ => (ASKS, [0x4c, 0x9d, 0xff]),
     };
     let to = std::env::temp_dir().join(format!("omp-desk-{}-{kind}.png", env!("CARGO_PKG_VERSION")));

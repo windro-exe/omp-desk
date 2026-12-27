@@ -28,7 +28,11 @@ pub struct Up {
     pub done: u64,
     pub error: String,
     looked: Option<Instant>,
+    /// A version found just now, for the window to tell.
+    pub fresh: Option<String>,
 }
+/// GitHub cannot call this computer, so it is asked often.
+const EVERY: Duration = Duration::from_secs(if cfg!(debug_assertions) { 5 } else { 300 });
 pub static UP: LazyLock<Mutex<Up>> = LazyLock::new(Default::default);
 
 impl Up {
@@ -116,18 +120,32 @@ pub fn look(ctx: &Context) {
         Ok(Step::Idle)
     });
 }
-/// Looks soon after the start and every few hours, and clears away the version before. Gives back whether there was one.
-pub fn start(ctx: &Context) -> bool {
+/// Looks soon after the start and every few minutes until there is something new, says so, and clears away the version before. Gives back whether there was one.
+pub fn start(ctx: &Context, app: &crate::shell::App) -> bool {
     let old = beside(".old").is_ok_and(|(_, old)| std::fs::remove_file(old).is_ok());
-    let ctx = ctx.clone();
+    let (ctx, app) = (ctx.clone(), app.clone());
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));
+        let mut told = String::new();
         loop {
-            // What waits for the restart stays as it is.
-            if UP.lock().unwrap().step != Step::Ready {
+            // What waits for the restart stays as it is, and a look must not come in the way of a press on Update.
+            let due = { let up = UP.lock().unwrap(); up.step != Step::Ready && (up.offered().is_none() || up.looked.is_none_or(|t| t.elapsed().as_secs() > 6 * 3600)) };
+            if due {
                 look(&ctx);
             }
-            std::thread::sleep(Duration::from_secs(6 * 3600));
+            while UP.lock().unwrap().step == Step::Check {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let found = UP.lock().unwrap().offered().map(String::from).filter(|v| *v != told);
+            if let Some(v) = found {
+                if !app.focused() {
+                    app.notify(&crate::host::Alert { kind: "update", title: format!("omp desk {v} is here"), body: "Click to see what is new.".into(), ..Default::default() }, "updates", |_| ());
+                }
+                UP.lock().unwrap().fresh = Some(v.clone());
+                told = v;
+                ctx.request_repaint();
+            }
+            std::thread::sleep(EVERY);
         }
     });
     old

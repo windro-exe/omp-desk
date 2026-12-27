@@ -2,6 +2,10 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.4 (27 December 2026)
+
+- A new version shows up by itself within about five minutes while the app is open, and says so. On the computer it comes as a Windows notification when omp desk is not in front.
+
 ## 0.7.3 (27 December 2026)
 
 - A picture you paste, drop or attach stands in your text, where you put it, as a small chip with the picture on it. You can write before, between and after pictures, as in omp's terminal, and omp learns which one you mean.

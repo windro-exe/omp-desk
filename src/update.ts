@@ -1,5 +1,6 @@
 // Updates of the phone app. The app around this page fetches and checks them; here they are asked for and told about.
 import { createSignal } from 'solid-js'
+import { setOverlay, setPlace } from './panel'
 import { toast } from './store'
 
 export type News = { v: string; shell: number; date: string; notes: string[]; files: Record<string, [number, string]> }
@@ -48,9 +49,16 @@ export async function watchUpdates() {
 	const was = localStorage.getItem('omp.version')
 	localStorage.setItem('omp.version', t.version)
 	if (was && was !== t.version) toast(newer(t.version, was) ? `Updated to ${t.version}` : `${was} did not start. This is ${t.version} again.`, 'info')
-	const due = () => !document.hidden && Date.now() - looked() > 6 * 3600e3 && look()
+	let said = ''
+	const tell = async () => {
+		await look()
+		const v = offered() ? told()!.news!.v : ''
+		if (v && v !== said) toast(`omp desk ${said = v} is here. Tap to see what is new.`, 'info', { run: () => (setPlace('updates'), setOverlay('settings')) })
+	}
+	// GitHub cannot call the phone, so it is asked often until there is something new; a look must not come in the way of a press on Update.
+	const due = () => !document.hidden && Date.now() - looked() > (offered() ? 6 * 3600e3 : 290e3) && tell()
 	// The page forgets the news as it starts, so it looks once in any case.
-	setTimeout(look, 3000)
+	setTimeout(tell, 3000)
 	document.addEventListener('visibilitychange', due)
-	setInterval(due, 600e3)
+	setInterval(due, 60e3)
 }

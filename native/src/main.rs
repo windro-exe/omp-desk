@@ -147,7 +147,7 @@ impl App {
         // The window that puts the app in or takes it out must not be taken for the app.
         let guest = matches!(step, Some(setup::Step::App | setup::Step::Bye));
         if !guest {
-            hand.with(|d| begin(&cc.egui_ctx, d));
+            hand.with(|d| begin(&cc.egui_ctx, d, &app));
         }
         if step.is_none() {
             let _in = rt.enter();
@@ -293,7 +293,7 @@ impl App {
             self.guest = false;
             if tray::first() {
                 *CRASH.lock().unwrap() = log::start("omp desk");
-                begin(&ctx, d);
+                begin(&ctx, d, &self.app);
             } else {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
@@ -424,6 +424,17 @@ impl eframe::App for App {
         let mut d = state.lock().unwrap();
         // A message of Windows was pressed.
         let wanted = self.app.wanted.lock().unwrap().take();
+        if wanted.as_deref() == Some("updates") {
+            self.kept.act = Some("updates");
+        }
+        let fresh = update::UP.lock().unwrap().fresh.take();
+        if let Some(v) = fresh.filter(|_| self.page != "settings") {
+            d.toast(format!("omp desk {v} is here. Click to see what is new."), Level::Info);
+            if let Some(t) = d.toasts.last_mut() {
+                t.to = "updates";
+                t.until += Duration::from_secs(8);
+            }
+        }
         if let Some(t) = wanted.and_then(|id| d.tabs.iter().find(|t| t.id == id).cloned()) {
             self.hand.open_session(&mut d, t.path.as_deref(), &t.cwd, Some(&t.id));
             self.kept.go = Some("");
@@ -1087,7 +1098,7 @@ fn frame(ui: &mut Ui, kit: &Kit, window: Rect) {
 static CRASH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// This is the running omp desk from here on: its icon by the clock, and looking for updates.
-fn begin(ctx: &Context, d: &mut Desk) {
+fn begin(ctx: &Context, d: &mut Desk, app: &shell::App) {
     install::started();
     if let Some(what) = CRASH.lock().unwrap().take() {
         d.toast(format!("omp desk crashed last time: {what}. Click here for the log."), Level::Error);
@@ -1097,7 +1108,7 @@ fn begin(ctx: &Context, d: &mut Desk) {
         }
     }
     tray::start({ let ctx = ctx.clone(); move || ctx.request_repaint() });
-    if update::start(ctx) {
+    if update::start(ctx, app) {
         d.toast(format!("Updated to {}", update::VERSION), Level::Info);
     }
 }
