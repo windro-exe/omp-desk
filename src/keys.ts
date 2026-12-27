@@ -1,7 +1,8 @@
 import { cross } from './crossing'
 import { talk } from './Beside'
-import { dialog, openBox, overlay, panel, setChosen, setOverlay, setPanel, setSheet, setShelf, sheet, type Panel } from './panel'
+import { dialog, drafts, openBox, overlay, page, panel, setChosen, setLosing, setOverlay, setPanel, setSheet, setShelf, sheet, type Panel } from './panel'
 import { prefs, setPref } from './prefs'
+import { extras, images } from './setup'
 import { act, busy, closeView, command, copyPath, handOver, isDesktop, quietly, reload, restart, rpc, set, state, toast, view, wide } from './store'
 
 export type Action = { id: string; label: string; icon: string; key?: string; when?: () => boolean; run: () => void }
@@ -10,6 +11,21 @@ const side = (p: Panel) => () => setPanel(panel() === p ? '' : p)
 const step = (by: number) => () => {
 	const ids = Object.keys(state.views)
 	if (ids.length) set('current', ids[(ids.indexOf(state.current) + by + ids.length) % ids.length])
+}
+
+/** Loads the app again and comes back to this conversation. */
+export function startAgain() {
+	const v = view()
+	if (v?.path && !page()) sessionStorage.setItem('omp.back', JSON.stringify({ path: v.path, cwd: v.cwd }))
+	location.reload()
+}
+/** Loads the app again. What cannot come back is asked about first; words in a message box are kept. */
+const reloadApp = () => {
+	const lost = [
+		(images().length || extras().length || Object.values(state.views).some(v => v.images.length || v.extras.length)) && 'What you attached to a message you have not sent is let go.',
+		Object.keys(drafts()).length > 0 && 'A file you changed in the instructions is not saved yet.',
+	].filter(Boolean)
+	lost.length ? setLosing(lost.join(' ')) : startAgain()
 }
 
 export const ACTIONS: Action[] = [
@@ -39,7 +55,7 @@ export const ACTIONS: Action[] = [
 	{ id: 'tan', label: 'Send off a side agent', icon: 'git-fork', when: open, run: () => setChosen({ name: 'tan' }) },
 	{ id: 'talk', label: 'Talk to omp, or end the talk', icon: 'audio-lines', when: open, run: () => void talk(view()!) },
 	{ id: 'pause', label: 'Pause every agent, or go on', icon: 'pause', when: open, run: () => act(quietly(view()!.id, '/pause')) },
-	{ id: 'restart', label: 'Restart omp in this session', icon: 'rotate-ccw', when: () => open() && !busy(view()), run: () => act(restart(view()!.id)) },
+	{ id: 'restart', label: 'Reload this session', icon: 'refresh-cw', when: () => open() && !busy(view()), run: () => act(restart(view()!.id)) },
 	{ id: 'terminal', label: "Go on in omp's own terminal", icon: 'square-terminal', when: () => isDesktop && open() && !busy(view()), run: () => act(handOver(view()!.id)) },
 	{ id: 'copy-file', label: 'Copy session file path', icon: 'copy', when: () => !!view()?.path, run: () => copyPath(view()!.path!) },
 	{ id: 'settings', label: 'Settings', icon: 'settings', key: 'Ctrl+,', run: () => setOverlay('settings') },
@@ -50,9 +66,13 @@ export const ACTIONS: Action[] = [
 	{ id: 'usage', label: 'Usage limits', icon: 'gauge', run: () => setOverlay('usage') },
 	{ id: 'phone', label: 'Connect a phone', icon: 'smartphone', when: () => isDesktop, run: () => setOverlay('phone') },
 	{ id: 'hosts', label: 'Switch computer', icon: 'monitor', when: () => !isDesktop, run: () => setOverlay('hosts') },
+	{ id: 'reload', label: 'Reload the app', icon: 'refresh-cw', key: 'Ctrl+R', run: reloadApp },
 	{ id: 'bigger', label: 'Larger text', icon: 'plus', key: 'Ctrl+=', run: () => setPref('size', Math.min(prefs.size + 1, 20)) },
 	{ id: 'smaller', label: 'Smaller text', icon: 'minus', key: 'Ctrl+-', run: () => setPref('size', Math.max(prefs.size - 1, 11)) },
 ]
+/** In the command menu, by group; the rest are about this session. */
+export const PLACES = ['new', 'home', 'map', 'sessions', 'next', 'previous', 'settings', 'themes', 'providers', 'plugins', 'skills', 'usage', 'phone', 'hosts']
+export const OF_APP = ['reload', 'sidebar', 'bigger', 'smaller']
 export const shortcut = (id: string) => prefs.keys[id] ?? ACTIONS.find(a => a.id === id)?.key ?? ''
 
 /** As shown on screen. */

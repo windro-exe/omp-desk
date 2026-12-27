@@ -22,6 +22,11 @@ struct Draft {
     /// What was last given to the host. Once the file says the same, the draft goes on from there.
     sent: Option<String>,
 }
+impl Guide {
+    pub fn unsaved(&self) -> bool {
+        !self.drafts.is_empty()
+    }
+}
 #[derive(Default)]
 pub struct Guide {
     /// What was typed and not saved yet, by its file. It waits here while you look elsewhere.

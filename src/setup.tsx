@@ -4,6 +4,7 @@ import { added } from './addons'
 import { asText, type Extra } from './Attach'
 import { Logo, logoOf } from './dots'
 import { twins, type Listed } from './Models'
+import { prefs, setPref, type Prefs } from './prefs'
 import { act, ask, command, newSession, prompt, quietly, recentFolders, setEditorText, setView, state, toast, toggleVibe, type Image } from './store'
 import { compact, Icon, rank } from './ui'
 
@@ -31,7 +32,7 @@ export const [mode, setMode] = createSignal(MODES[0])
 export const [switches, setSwitches] = createSignal<string[]>([])
 export const flick = (s: Side) => setSwitches(l => (l.includes(s.id) ? l.filter(x => x !== s.id) : [...l.filter(x => x !== s.not), s.id]))
 export const [cwd, setCwd] = createSignal('')
-export const [text, setText] = createSignal('')
+export const [text, setText] = [() => prefs.drafts[''] ?? '', (t: string) => setPref('drafts', { '': t || undefined } as Prefs['drafts'])]
 export const [images, setImages] = createSignal<Image[]>([])
 export const [extras, setExtras] = createSignal<Extra[]>([])
 export const [models, setModels] = createSignal<Listed[]>([])

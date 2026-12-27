@@ -48,6 +48,12 @@ export const [question, setQuestion] = createSignal<{ title: string; value: stri
 export const askText = (title: string, value = '', verb = 'Save') =>
 	new Promise<string | null>(ok => setQuestion({ title, value, verb, done: v => (setQuestion(), ok(v)) }))
 
+/** What was typed into files of the instructions and not saved, by path. */
+export type Draft = { text: string; at: number | null }
+export const [drafts, setDrafts] = createSignal<Record<string, Draft>>({})
+/** What a reload would lose, while it waits for a yes. */
+export const [losing, setLosing] = createSignal('')
+
 /** A saved session that waits for a yes before it goes to the bin. */
 /** The session whose earlier versions are listed. */
 export const [earlier, setEarlier] = createSignal<Session>()

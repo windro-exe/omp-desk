@@ -10,7 +10,7 @@ const out = {
 	tab: ev(cut(src, 'const TAB: Record<string, string> =', '}\n')), group: ev(cut(src, 'const GROUP: Record<string, string> =', '}\n')), prefix: ev(cut(src, 'const PREFIX: Record<string, string> =', '\n}\n')),
 	say: ev(cut(src, 'const SAY: Record<string, [string, string]> =', '\n}\n')), own: ev(cut(src, 'const OWN: Record<string, Opt[]> =', '\n}\n').replaceAll('(n): Opt', 'n').replaceAll('(n) =>', 'n =>')),
 	roles: ev(cut(models, 'export const ROLES: [string, string][] =', "']]\n")), roleSay: ev(cut(src, 'const ROLE_SAY: Record<string, [string, string]> =', '\n}\n')),
-	also: ev(cut(src, 'const ALSO: Record<string, string> =', '}\n')), actions,
+	also: ev(cut(src, 'const ALSO: Record<string, string> =', '}\n')), actions, places: ev(cut(keys, 'export const PLACES =', ']\n')), app: ev(cut(keys, 'export const OF_APP =', ']\n')),
 	meta: JSON.parse(readFileSync('src/settings-meta.json', 'utf8')),
 }
 writeFileSync('native/assets/settings.json', JSON.stringify(out))

@@ -72,6 +72,16 @@ fn gather(all: &mut [Value], open: &[String]) {
             }
         }
     }
+    // A copy is the same conversation as long as only the copy went on. Once both do, they are two.
+    let mut copies: Vec<(u64, String, String)> = all.iter().filter_map(|s| Some((s["copied"].as_u64()?, s["id"].as_str()?.into(), s["from"].as_str()?.into()))).collect();
+    copies.sort();
+    for (at, copy, from) in copies {
+        let (a, b) = (top(&up, &copy), top(&up, &from));
+        let went_on = all.iter().any(|s| s["fork"] != "task" && s["last"].as_u64() > Some(at) && top(&up, s["id"].as_str().unwrap_or_default()) == b);
+        if a != b && !went_on {
+            up.insert(a, b);
+        }
+    }
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, s) in all.iter_mut().enumerate() {
         // An agent's own session is never a row of the list.
@@ -108,6 +118,16 @@ fn millis(t: SystemTime) -> u128 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
 
+/// A moment written as `2026-12-26T03:14:15.000Z`, in ms.
+pub fn when(t: &str) -> f64 {
+    let n: Vec<i64> = t.split(|c: char| !c.is_ascii_digit()).take(7).filter_map(|x| x.parse().ok()).collect();
+    let [y, m, d, h, min, s, ref ms @ ..] = n[..] else { return 0.0 };
+    // Days since 1970, by the calendar that starts its years in March.
+    let y = if m <= 2 { y - 1 } else { y };
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * ((m + 9) % 12) + 2) / 5 + d - 719_469;
+    ((((days * 24 + h) * 60 + min) * 60 + s) * 1000 + ms.first().unwrap_or(&0)) as f64
+}
+
 fn describe(path: &Path, modified: u128, size: u64) -> Option<Value> {
     let head = io::BufReader::new(fs::File::open(path).ok()?.take(PREFIX));
     let (mut title, mut header, mut first) = (None, None, None);
@@ -131,14 +151,14 @@ fn describe(path: &Path, modified: u128, size: u64) -> Option<Value> {
     }
     let first: String = first.unwrap_or_default().trim().chars().take(200).collect();
     let (last, said) = end(path, size).unwrap_or_default();
-    // These are made by going back, not by asking for a copy.
     let back = matches!(header["forkTrigger"].as_str(), Some("rewind" | "edit" | "retry"));
     let parent = Path::new(header["parentSession"].as_str().unwrap_or_default()).file_stem().and_then(|n| n.to_str()?.rsplit('_').next());
     let kin: Vec<&str> = parent.into_iter().chain(header["branchOf"].as_str()).filter(|_| back).collect();
+    let copied = header["timestamp"].as_str().filter(|_| header["forkTrigger"] == "fork").map(|t| when(t) as u64);
     Some(json!({
         "path": path, "id": header["id"], "cwd": header["cwd"], "title": title, "first": first,
         "modified": modified as u64, "size": size, "fork": header.get("forkTrigger"),
-        "kin": kin, "last": last.unwrap_or(modified as u64), "said": said,
+        "kin": kin, "from": parent, "copied": copied, "last": last.unwrap_or(modified as u64), "said": said,
     }))
 }
 
@@ -367,6 +387,11 @@ mod tests {
         assert_eq!(rows(&[all[2].clone(), s("d", Some("rewind"), &["a"], 9)], &[]), [row("d", 1)]);
         // The one at work stands for them, even when another has a newer message.
         assert_eq!(rows(&all, &["b"]), [row("b", 2), row("copy", 0)]);
+        // A copy takes the row of an original that was left as it was, whichever version of it that is; not of one that went on.
+        let copy = |last: u64| json!({ "path": "copy", "id": "copy", "fork": "fork", "from": "b", "copied": 6, "kin": [], "last": last, "modified": 9, "said": "" });
+        assert_eq!(rows(&[all[0].clone(), all[1].clone(), copy(7)], &[]), [row("copy", 2)]);
+        assert_eq!(rows(&[all[0].clone(), all[1].clone(), all[2].clone(), copy(7)], &[]), [row("c", 2), row("copy", 0)]);
+        assert_eq!([when("2026-12-27T14:37:10.315Z"), when("2024-02-29T00:00:00Z"), when("soon")], [1_798_382_230_315.0, 1_709_164_800_000.0, 0.0]);
         // One that went back but is alone is not lost.
         assert_eq!(rows(&all[1..2], &[]), [row("b", 0)]);
     }

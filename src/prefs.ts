@@ -33,6 +33,8 @@ export const defaults = {
 	look: 2,
 	drafts: {} as Record<string, string>,
 	history: [] as string[],
+	/** What was chosen from the command menu, the last one first. */
+	recent: [] as string[],
 }
 export type Prefs = typeof defaults
 
@@ -53,9 +55,11 @@ export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
 	clearTimeout(timer)
 	timer = window.setTimeout(save, 200)
 }
+// The last letters typed must not be lost to a reload.
+globalThis.addEventListener?.('pagehide', save)
 export function resetPrefs() {
-	const { pins, drafts, history } = prefs
-	set({ ...structuredClone(defaults), pins, drafts, history })
+	const { pins, drafts, history, recent } = prefs
+	set({ ...structuredClone(defaults), pins, drafts, history, recent })
 	save()
 }
 if (typeof addEventListener === 'function') addEventListener('pagehide', save)

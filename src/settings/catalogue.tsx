@@ -345,6 +345,7 @@ export const count = (c: Cat) => new Set([...c.common, ...all().filter(e => e.ca
 export const mine = () => all().filter(e => e.mine())
 // Words people type that the names do not hold.
 const ALSO: Record<string, string> = { 'app.theme': 'dark mode light mode colors night', 'app.accent': 'color blue', 'app.size': 'font zoom bigger smaller', 'app.density': 'compact', 'app.motion': 'animation effects', 'app.phone': 'mobile android pair qr', 'role.default': 'default model', 'app.agents': 'subagents', 'app.instructions': 'system prompt markdown md append rules claude personality watchdog', 'app.secrets': 'password key token', 'tools.approvalMode': 'approval permission confirm allow yolo', 'completion.notify': 'notification alert sound', defaultThinkingLevel: 'effort reasoning', 'compaction.enabled': 'compact context', 'retry.maxRetries': 'try again', 'memory.backend': 'memory' }
+export const alsoCalled = (id: string) => ALSO[id]
 const often = new Set(SHELVES.flatMap(s => s[1].flatMap(c => c.common)))
 /** Every word must be there. The name counts most, then the ones people change often. */
 export const find = (q: string) => {

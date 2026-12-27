@@ -4,6 +4,7 @@ import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 's
 import { Attach, Attached, filesIn, onDropped, readImages } from './Attach'
 import { Logo } from './dots'
 import { lake } from './lake'
+import { numbering } from './listing'
 import { Lettering } from './line'
 import { setOverlay } from './panel'
 import { LEVELS } from './parts'
@@ -166,7 +167,7 @@ export function Start() {
 					<Attach cwd={where()} files={() => filesIn(where())} extras={extras()} onImages={() => picker.click()} onToggle={x => setExtras(l => (l.some(y => y.value === x.value) ? l.filter(y => y.value !== x.value) : [...l, x]))} />
 				</Show>
 				<Attached images={images()} extras={extras()} onImage={i => setImages(l => l.filter(x => x !== i))} onExtra={x => setExtras(l => l.filter(y => y !== x))} />
-				<textarea ref={area} hidden={!!open()} rows="1" aria-label="First message" placeholder={hint() || mode().say} value={text()} onInput={e => setText(e.currentTarget.value)} onKeyDown={e => e.key === 'Enter' && !e.shiftKey && !e.isComposing && wide() && send(e)} onPaste={e => { const f = [...(e.clipboardData?.files ?? [])]; if (f.length) (e.preventDefault(), take(f)) }} />
+				<textarea ref={area} hidden={!!open()} rows="1" aria-label="First message" placeholder={hint() || mode().say} value={text()} on:beforeinput={numbering} onInput={e => setText(e.currentTarget.value)} onKeyDown={e => e.key === 'Enter' && !e.shiftKey && !e.isComposing && wide() && send(e)} onPaste={e => { const f = [...(e.clipboardData?.files ?? [])]; if (f.length) (e.preventDefault(), take(f)) }} />
 				<div class="st-row">
 					<input ref={picker} type="file" accept="image/*" multiple hidden onChange={e => (take([...(e.currentTarget.files ?? [])]), (e.currentTarget.value = ''))} />
 					<IconButton icon="paperclip" label="Attach a file, folder, image or link" tip="up" active={open() === 'attach'} onClick={() => flip('attach')} />

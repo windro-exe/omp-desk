@@ -9,6 +9,7 @@ import { animate, Presence } from './motion'
 import { talk } from './Beside'
 import { boxTab, setBoxTab, setChosen, setOverlay, setPanel, type BoxTab } from './panel'
 import { Dial, Dots, Halftone, LEVELS, MAGIC, Magic, share, TRAY, wordDoes } from './parts'
+import { numbering } from './listing'
 import { prefs, setPref, type Prefs } from './prefs'
 import { act, busy, command, deskOf, dictation, editorText, ensure, nameOf, prompt, rpc, set, setDictation, setEditorText, setView, state, toast, DESK, VIBE, vibeOn, wide, type Image, type View } from './store'
 import { compact, Icon, IconButton, mention, money, rank, strip } from './ui'
@@ -439,6 +440,7 @@ export function Composer(p: { v: View }) {
 						placeholder={p.v.asks.length ? 'Answer above, or say it here' : running() ? wide() ? 'Add something, or press Esc to stop' : 'Add something while omp works' : vibeOn(p.v) ? 'Give a direction' : p.v.st?.planModeEnabled ? 'What should be planned?' : 'What next?'}
 						onInput={input}
 						onKeyDown={keys}
+						on:beforeinput={numbering}
 						onBlur={() => setTimeout(() => setSug([]), 150)}
 						onScroll={e => e.currentTarget.previousElementSibling?.scrollTo(0, e.currentTarget.scrollTop)}
 						onPaste={e => {

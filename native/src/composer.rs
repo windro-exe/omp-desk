@@ -22,9 +22,34 @@ pub fn level_name(l: &str) -> &str {
 pub fn enter(i: &mut InputState) -> bool {
     !i.events.iter().any(|e| matches!(e, Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)) && i.consume_key(Modifiers::NONE, Key::Enter)
 }
+/// What a new line after `line` puts in when that is numbered: the next number, or nothing after an empty one, which ends the list.
+fn next_number(line: &str) -> Option<String> {
+    let body = line.trim_start();
+    let digits = body.find(|c: char| !c.is_ascii_digit()).filter(|n| (1..=6).contains(n))?;
+    let (n, rest) = body.split_at(digits);
+    let mark = rest.chars().next().filter(|c| matches!(c, '.' | ')'))?;
+    let said = rest[1..].strip_prefix(' ')?;
+    Some(if said.trim().is_empty() { String::new() } else { format!("\n{}{}{mark} ", &line[..line.len() - body.len()], n.parse::<u32>().ok()? + 1) })
+}
+/// Shift and Enter goes on with a numbered list. The field gets it as typed, so undo takes it back.
+fn numbering(ctx: &Context, id: Id, text: &str) {
+    let Some(at) = text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range()).filter(|c| c.is_empty()).map(|c| usize::from(c.primary.index)) else { return };
+    ctx.input_mut(|i| {
+        let Some(e) = i.events.iter().position(|e| matches!(e, Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)) else { return };
+        let before: String = text.chars().take(at).collect();
+        let line = before.rsplit('\n').next().unwrap_or_default();
+        let Some(put) = next_number(line) else { return };
+        let back = Event::Key { key: Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let new = if put.is_empty() { vec![back; line.chars().count()] } else { vec![Event::Text(put)] };
+        i.events.splice(e..=e, new);
+    });
+}
 /// A text field without a frame. Enter is left to whoever holds it; Shift and Enter makes a new line.
 #[allow(clippy::too_many_arguments)]
 pub fn write_in(ui: &mut Ui, kit: &mut Kit, id: Id, text: &mut String, hint: &str, size: f32, width: f32, many: bool) -> text_edit::TextEditOutput {
+    if many && ui.memory(|m| m.has_focus(id)) {
+        numbering(ui.ctx(), id, text);
+    }
     let moving = kit.moving && !crate::chat::magic(text).is_empty();
     let mut set = |ui: &Ui, t: &dyn TextBuffer, w: f32| ui.painter().layout_job(crate::chat::said(kit, t.as_str(), size, w));
     let edit = if many { TextEdit::multiline(text) } else { TextEdit::singleline(text) };
@@ -1401,6 +1426,13 @@ mod tests {
             enter(&mut i)
         };
         assert_eq!((sends(Modifiers::NONE), sends(Modifiers::SHIFT)), (true, false));
+    }
+    #[test]
+    fn a_new_line_goes_on_with_the_numbers() {
+        assert_eq!(next_number("1. one").as_deref(), Some("\n2. "));
+        assert_eq!(next_number("  9) nine").as_deref(), Some("\n  10) "));
+        assert_eq!(next_number("2. ").as_deref(), Some(""));
+        assert!(["one", "1.5 litres", "1.", "", "12"].iter().all(|l| next_number(l).is_none()));
     }
     #[test]
     fn finds_what_is_being_typed() {

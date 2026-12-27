@@ -1,14 +1,21 @@
 // Every omp command and mode as a real control, plus the palette that finds them.
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import { ACTIONS, shortcutText } from './keys'
+import { ACTIONS, OF_APP, PLACES, shortcutText } from './keys'
 import { Markdown } from './Markdown'
 import { GIVE, Giving, Later, talk } from './Beside'
-import { chosen, openBox, setChosen, setOverlay, setPanel } from './panel'
+import { chosen, openBox, setChosen, setOverlay, setPanel, setPlace, setSheet } from './panel'
 import { Choice } from './parts'
 import { added } from './addons'
-import { act, ask, busy, capture, command, deskOf, ensure, handOver, isDesktop, prompt, quietly, runCommand, set, setCapture, setEditorText, state, toggleVibe, vibeOn, view, type View } from './store'
-import { Dialog, Icon, IconButton, Picker, rank, strip, Switch } from './ui'
+import { prefs, setPref } from './prefs'
+import { all, alsoCalled, CATS } from './settings/catalogue'
+import { setQuery } from './settings/rows'
+import { setCwd } from './setup'
+import { goHome, open } from './Sidebar'
+import { act, ask, busy, capture, command, deskOf, ensure, handOver, isDesktop, isHidden, nameOf, prompt, quietly, recentFolders, runCommand, set, setCapture, setEditorText, short, state, toggleVibe, vibeOn, view, type View } from './store'
+import { byGroup, Dialog, Icon, IconButton, Picker, rank, strip, Switch } from './ui'
 
+/** How the groups of the command menu follow each other. */
+const FIRST = ['This session', 'Go to', 'App']
 const GROUPS: [string, string, string[]][] = [
 	['Modes', 'sliders-horizontal', ['plan', 'vibe', 'precise', 'goal', 'guided-goal', 'loop', 'pause', 'fast', 'ultrafast', 'slow', 'advisor', 'prewalk', 'computer', 'browser', 'skillful', 'extended-context', 'ratchet']],
 	['Model', 'cpu', ['model', 'switch', 'modelpreset', 'effort', 'sampling', 'force']],
@@ -116,26 +123,42 @@ export function openCommand(v: View, c: any) {
 export function Palette() {
 	const v = view()
 	if (v && !v.tab) act(ensure(v.id))
-	type Entry = { icon: string; label: string; hint?: string; tag: string; key?: string; run: () => void }
+	type Entry = { of: string; group: string; icon: string; label: string; hint?: string; also?: string; key?: string; run: () => void }
+	const order = (g: string) => GROUPS.findIndex(x => `Commands: ${x[0]}` === g) + (g === 'Skills' ? 100 : g === 'Commands from plugins' ? 99 : 0)
 	const entries = createMemo<Entry[]>(() => [
-		...ACTIONS.filter(a => a.id !== 'palette' && (!a.when || a.when())).map(a => ({ icon: a.icon, label: a.label, tag: 'App', key: shortcutText(a.id), run: a.run })),
+		...ACTIONS.filter(a => a.id !== 'palette' && (!a.when || a.when()))
+			.map(a => ({ of: a.id, group: PLACES.includes(a.id) ? 'Go to' : OF_APP.includes(a.id) ? 'App' : 'This session', icon: a.icon, label: a.label, key: shortcutText(a.id), run: a.run }))
+			.sort((a, b) => FIRST.indexOf(a.group) - FIRST.indexOf(b.group)),
 		...(v?.commands ?? [])
-			.map(c => ({ icon: c.source === 'builtin' ? (groupOf(c.name)?.[1] ?? 'command') : c.source === 'skill' ? 'book-open' : 'puzzle', label: `/${c.name}`, hint: c.description, tag: c.source === 'builtin' ? (groupOf(c.name)?.[0] ?? 'Command') : c.source, run: () => openCommand(v!, c) }))
-			.sort((a, b) => GROUPS.findIndex(g => g[0] === a.tag) - GROUPS.findIndex(g => g[0] === b.tag)),
+			.map(c => ({ of: `/${c.name}`, group: c.source === 'builtin' ? (g => (g ? `Commands: ${g[0]}` : 'Commands'))(groupOf(c.name)) : c.source === 'skill' ? 'Skills' : 'Commands from plugins', icon: c.source === 'builtin' ? (groupOf(c.name)?.[1] ?? 'command') : c.source === 'skill' ? 'book-open' : 'puzzle', label: `/${c.name}`, hint: c.description, run: () => openCommand(v!, c) }))
+			.sort((a, b) => order(a.group) - order(b.group)),
 	])
+	/** Only for what is typed: these are too many to read through. */
+	const rest = createMemo<Entry[]>(() => [
+		...state.sessions.filter(s => !isHidden(s)).map(s => ({ of: '', group: 'Sessions', icon: 'message-square', label: s.title || s.first || 'Untitled', hint: nameOf(s.cwd), also: s.first, run: () => void open(s) })),
+		...recentFolders().map(c => ({ of: '', group: 'Projects', icon: 'folder-open', label: nameOf(c), hint: short(c), run: () => (setCwd(c), goHome()) })),
+		...CATS.map(c => ({ of: '', group: 'Settings', icon: c.icon, label: c.name, hint: c.text, run: () => (setQuery(''), setPlace(c.id), setOverlay('settings')) })),
+		...all().map(e => ({ of: '', group: 'Settings', icon: 'settings', label: e.name, hint: e.text, also: alsoCalled(e.id), run: () => (setQuery(e.name), setOverlay('settings')) })),
+	])
+	const listed = (q: string) => {
+		if (q.trim()) return byGroup(rank([...entries(), ...rest()], q.trim(), e => `${e.label} ${e.hint ?? ''} ${e.also ?? ''}`), 6)
+		const last = prefs.recent.flatMap(id => entries().filter(e => e.of === id)).slice(0, 4)
+		return [...last.map(e => ({ ...e, group: 'Last used' })), ...entries().filter(e => !last.includes(e))]
+	}
 	return (
 		<Picker
 			label="Commands"
-			placeholder="Search actions, commands and skills"
-			items={q => rank(entries(), q, e => `${e.label} ${e.tag} ${e.hint ?? ''}`)}
+			placeholder="Search everything"
+			items={listed}
+			group={e => e.group}
 			onClose={() => setOverlay('')}
-			onPick={e => (setOverlay(''), e.run())}
+			onPick={e => (e.of && setPref('recent', [e.of, ...prefs.recent.filter(x => x !== e.of)].slice(0, 8)), setSheet(false), setOverlay(''), e.run())}
 			row={e => (
 				<>
 					<Icon name={e.icon} />
 					<b>{e.label}</b>
 					<span class="grow">{e.hint}</span>
-					<Show when={e.key} fallback={<small>{e.tag}</small>}>
+					<Show when={e.key}>
 						<kbd>{e.key}</kbd>
 					</Show>
 				</>

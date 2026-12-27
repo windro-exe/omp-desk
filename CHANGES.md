@@ -2,6 +2,16 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.2 (27 December 2026)
+
+- Reload the app with Ctrl+R, the new button at the foot of the sidebar, or the command menu. It comes back to your session with the message you were typing. When omp is working, it asks first, and omp then goes on where it was.
+- "Reload this session" in a session's menu starts omp anew in that session alone.
+- The command menu (Ctrl+K) is in groups, with what you used last on top. Typing finds your sessions, projects and settings too. On the phone it has its own button at the foot of the session list.
+- omp names a session after your first message, as it does in its terminal. The model for quick jobs writes the name, or the session's own model when you have not chosen one.
+- A new line after "1. something" starts with "2.". A new line on an empty number ends the list.
+- A copy of a session whose original you left as it was shares one row with it, so the same conversation no longer stands there twice. Once both go on, they are two rows.
+- The button of a maximized window shows that it restores the window.
+
 ## 0.7.1 (27 December 2026)
 
 - A conversation you went back in no longer disappears. "Edit from here" goes on in a new file, and the sidebar showed only the old one after a restart. Now each conversation is one row that opens its newest version, and "Earlier versions" in its menu lists the others.

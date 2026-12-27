@@ -36,6 +36,8 @@ pub struct Sheets {
     get: bool,
     found: Arc<Mutex<Option<&'static str>>>,
     over: Arc<Mutex<bool>>,
+    /// Every setting, to be found from the command menu.
+    known: Vec<Arc<settings::Entry>>,
 }
 
 const GROUPS: [(&str, &str, &[&str]); 7] = [
@@ -88,15 +90,50 @@ fn open_command(h: &Hand, d: &mut Desk, k: &mut Kept, id: &str, c: &Value) {
 enum What {
     Act(&'static str),
     Command(Value),
+    /// Its file and its folder.
+    Session(String, String),
+    Project(String),
+    /// A part of the settings, or what to look for in them.
+    Setting(String, String),
+}
+impl What {
+    /// What the menu remembers it by, if it does.
+    fn id(&self) -> String {
+        match self {
+            What::Act(a) => a.to_string(),
+            What::Command(c) => format!("/{}", s(c, "name")),
+            _ => String::new(),
+        }
+    }
 }
 #[derive(Clone)]
 struct Item<T> {
+    /// Its name stands over the first entry of each group; empty for none.
+    group: String,
+    /// Found by these words too.
+    also: String,
     icon: String,
     label: String,
     hint: String,
     tag: String,
     key: bool,
     of: T,
+}
+
+impl<T> Item<T> {
+    fn new(group: impl Into<String>, icon: impl Into<String>, label: impl Into<String>, hint: impl Into<String>, of: T) -> Self {
+        Self { group: group.into(), also: String::new(), icon: icon.into(), label: label.into(), hint: hint.into(), tag: String::new(), key: false, of }
+    }
+}
+/// Puts what was found under its groups, the group with the best find first, and takes `most` of each.
+fn by_group<T: Clone>(list: Vec<Item<T>>, most: usize) -> Vec<Item<T>> {
+    let mut names: Vec<&str> = vec![];
+    for x in &list {
+        if !names.contains(&x.group.as_str()) {
+            names.push(&x.group);
+        }
+    }
+    names.iter().flat_map(|g| list.iter().filter(move |x| x.group == *g).take(most)).cloned().collect()
 }
 
 /// Puts a new answer in the place of the old one, once `work` is done.
@@ -108,6 +145,23 @@ pub fn put(kit: &Kit, key: &'static str, work: impl Future<Output = Result<Value
         h.with(|_| ());
         Ok(())
     });
+}
+
+/// Asks before a reload that would interrupt or lose something.
+fn reload(ui: &mut Ui, kit: &mut Kit, w: f32) {
+    let look = kit.look;
+    head(ui, kit, "Reload the app?", "", w);
+    let text = kit.kept.losing.clone();
+    words(ui, kit, say(&text, sans(14.0), 21.0, look.ink2, w), 0.0);
+    ui.add_space(20.0);
+    let (_, r) = ui.allocate_space(vec2(w, 36.0));
+    let yes = pill(ui, kit, r.min, "Reload", true, false);
+    if yes.clicked() {
+        (kit.kept.act, kit.kept.sheet) = (Some("reload now"), None);
+    }
+    if pill(ui, kit, pos2(yes.rect.max.x + 8.0, r.min.y), "Not now", false, false).clicked() {
+        kit.kept.sheet = None;
+    }
 }
 
 /// A code to scan, black on white whatever the look.
@@ -138,6 +192,7 @@ impl Sheets {
         let v = d.now();
         let shut = match (now, v) {
             ("palette", _) => self.palette(ui, kit, d),
+            ("reload", _) => sheet(ui, kit, now, 460.0, reload),
             ("sessions", _) => self.sessions(ui, kit, d),
             ("folder", _) => sheet(ui, kit, now, 760.0, |ui, kit, w| self.folder(ui, kit, d, w, home)),
             ("usage", _) => sheet(ui, kit, now, 600.0, |ui, kit, w| usage(ui, kit, w)),
@@ -216,15 +271,23 @@ impl Sheets {
             if self.fresh || self.text != was {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
+            // Where each row begins; the first of a group leaves room for its name.
+            let mut end = 0.0;
+            let heads: Vec<bool> = items.iter().enumerate().map(|(i, x)| !x.group.is_empty() && (i == 0 || items[i - 1].group != x.group)).collect();
+            let tops: Vec<f32> = heads.iter().map(|h| { let top = end + if *h { 34.0 } else { 0.0 }; end = top + 42.0; top }).collect();
             scroll.show_viewport(&mut c, |ui, seen| {
-                let (_, all) = ui.allocate_space(vec2(area.width(), n as f32 * 42.0));
-                if step != 0 {
-                    ui.scroll_to_rect(Rect::from_min_size(all.min + vec2(0.0, self.at as f32 * 42.0), vec2(10.0, 42.0)), None);
+                let (_, all) = ui.allocate_space(vec2(area.width(), end));
+                if step != 0 && n > 0 {
+                    let up = if heads[self.at] { 34.0 } else { 0.0 };
+                    ui.scroll_to_rect(Rect::from_min_size(all.min + vec2(0.0, tops[self.at] - up), vec2(10.0, 42.0 + up)), None);
                 }
                 let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
-                for i in (seen.min.y / 42.0) as usize..((seen.max.y / 42.0) as usize + 1).min(items.len()) {
+                for i in (0..items.len()).filter(|i| tops[*i] + 42.0 > seen.min.y && tops[*i] - 34.0 < seen.max.y) {
                     let x = &items[i];
-                    let q = Rect::from_min_size(all.min + vec2(0.0, i as f32 * 42.0), vec2(area.width(), 42.0));
+                    let q = Rect::from_min_size(all.min + vec2(0.0, tops[i]), vec2(area.width(), 42.0));
+                    if heads[i] {
+                        ui.painter().text(q.left_top() + vec2(16.0, -13.0), Align2::LEFT_CENTER, &x.group, mid(12.6), look.ink3);
+                    }
                     let hit = ui.interact(q, id.with(("row", i)), Sense::click());
                     hit.widget_info(|| WidgetInfo::selected(Role::Button, true, i == self.at, &x.label));
                     if hit.hovered() && moved {
@@ -263,20 +326,48 @@ impl Sheets {
             let (h, id) = (kit.hand.clone(), v.id.clone());
             kit.hand.run(async move { h.ensure(&id).await });
         }
+        if self.fresh {
+            self.known = settings::gather(d);
+        }
         let mut all: Vec<Item<What>> = settings::actions().filter(|a| !matches!(a.0, "palette" | "hosts") && can(d, a.0))
-            .map(|(id, label, icon)| { let key = settings::key_text(&d.prefs, id); Item { icon: icon.into(), label: label.into(), hint: String::new(), key: !key.is_empty(), tag: if key.is_empty() { "App".into() } else { key }, of: What::Act(id) } }).collect();
+            .map(|(id, label, icon)| Item { tag: settings::key_text(&d.prefs, id), key: true, ..Item::new(settings::group(id), icon, label, "", What::Act(id)) }).collect();
+        all.sort_by_key(|x| ["This session", "Go to", "App"].iter().position(|g| *g == x.group));
         let mut more: Vec<(usize, Item<What>)> = v.map_or(vec![], |v| v.commands.iter().map(|c| {
             let (name, from) = (s(c, "name"), s(c, "source"));
-            let (own, g) = (from == "builtin", group(name));
-            let icon = if own { g.map_or("command", |g| GROUPS[g].1) } else if from == "skill" { "book-open" } else { "puzzle" };
-            let tag = if own { g.map_or("Command", |g| GROUPS[g].0) } else { from };
-            // Those of no group come first, as in the web app.
-            (if own { g.map_or(0, |g| g + 1) } else { 0 }, Item { icon: icon.into(), label: format!("/{name}"), hint: s(c, "description").into(), tag: tag.into(), key: false, of: What::Command(c.clone()) })
+            let (at, of, icon) = match (from, group(name)) {
+                ("builtin", Some(g)) => (g + 1, format!("Commands: {}", GROUPS[g].0), GROUPS[g].1),
+                ("builtin", None) => (0, "Commands".into(), "command"),
+                ("skill", _) => (GROUPS.len() + 2, "Skills".into(), "book-open"),
+                _ => (GROUPS.len() + 1, "Commands from plugins".into(), "puzzle"),
+            };
+            (at, Item::new(of, icon, format!("/{name}"), s(c, "description"), What::Command(c.clone())))
         }).collect());
         more.sort_by_key(|x| x.0);
         all.extend(more.into_iter().map(|x| x.1));
-        let items = rank(&all, &self.text, |e| format!("{} {} {}", e.label, e.tag, e.hint));
-        let (shut, done) = self.picker(ui, kit, "Commands", "Search actions, commands and skills", &items);
+        let q = self.text.trim().to_string();
+        let items = if q.is_empty() {
+            let last: Vec<Item<What>> = d.prefs.recent.iter().filter_map(|id| all.iter().find(|x| x.of.id() == *id).cloned()).take(4).collect();
+            all.retain(|x| !last.iter().any(|l| l.of.id() == x.of.id()));
+            last.into_iter().map(|x| Item { group: "Last used".into(), ..x }).chain(all).collect()
+        } else {
+            // Only for what is typed: these are too many to read through.
+            all.extend(d.sessions.iter().filter(|x| !x.hidden).map(|x| Item { also: x.first.clone(), ..Item::new("Sessions", "message-square", session_title(x), name_of(&x.cwd), What::Session(x.path.clone(), x.cwd.clone())) }));
+            all.extend(d.recent_folders().into_iter().map(|c| Item::new("Projects", "folder-open", name_of(&c).to_string(), d.short(&c), What::Project(c.clone()))));
+            all.extend(settings::cats().map(|c| Item::new("Settings", s(c, "icon"), s(c, "name"), s(c, "text"), What::Setting(s(c, "id").into(), String::new()))));
+            all.extend(self.known.iter().map(|e| Item { also: settings::also(&e.id).into(), ..Item::new("Settings", "settings", e.name.clone(), e.text.clone(), What::Setting(String::new(), e.name.clone())) }));
+            by_group(rank(&all, &q, |e| format!("{} {} {}", e.label, e.hint, e.also)), 6)
+        };
+        let (shut, done) = self.picker(ui, kit, "Commands", "Search everything", &items);
+        if let Some(i) = done {
+            let id = items[i].of.id();
+            if !id.is_empty() {
+                kit.later(move |_, d, _| {
+                    d.prefs.recent.retain(|x| *x != id);
+                    d.prefs.recent.insert(0, id);
+                    d.prefs.recent.truncate(8);
+                });
+            }
+        }
         if let Some(i) = done {
             kit.kept.sheet = None;
             match (&items[i].of, v) {
@@ -285,6 +376,15 @@ impl Sheets {
                     let (id, c) = (v.id.clone(), c.clone());
                     kit.later(move |h, d, k| open_command(h, d, k, &id, &c));
                 }
+                (What::Session(path, cwd), _) => {
+                    let (path, cwd) = (path.clone(), cwd.clone());
+                    kit.later(move |h, d, k| {
+                        h.open_session(d, Some(&path), &cwd, None);
+                        k.go = Some("");
+                    });
+                }
+                (What::Project(cwd), _) => (kit.kept.folder, kit.kept.act) = (Some(cwd.clone()), Some("home")),
+                (What::Setting(place, name), _) => (kit.kept.wanted, kit.kept.go) = (Some((place.clone(), name.clone())), Some("settings")),
                 _ => {}
             }
         }
@@ -292,7 +392,7 @@ impl Sheets {
     }
     fn sessions(&mut self, ui: &Ui, kit: &mut Kit, d: &Desk) -> bool {
         let all: Vec<Item<usize>> = d.sessions.iter().enumerate().filter(|(_, x)| !x.hidden).map(|(i, x)| {
-            Item { icon: String::new(), label: session_title(x), hint: String::new(), tag: format!("{}   {}", name_of(&x.cwd), crate::side::ago(x.modified)), key: false, of: i }
+            Item { tag: format!("{}   {}", name_of(&x.cwd), crate::side::ago(x.modified)), ..Item::new("", "", session_title(x), "", i) }
         }).collect();
         let mut items = rank(&all, &self.text, |i| { let x = &d.sessions[i.of]; format!("{} {} {}", x.title.as_deref().unwrap_or_default(), x.first, name_of(&x.cwd)) });
         items.truncate(200);

@@ -383,7 +383,9 @@ impl Desk {
         }
         if kind == "extension_ui_request" {
             self.on_ui(&id, f);
-            return (id, vec![]);
+            // omp has just named the session.
+            let named = f["statusKey"] == DESK && f["statusText"].as_str().is_some_and(|t| t.contains("\"named\""));
+            return (id, if named { vec![Look::State] } else { vec![] });
         }
         let failed = f["error"].as_str().filter(|_| matches!(kind, "live_end" | "dictation_end")).map(String::from);
         if let Some(e) = failed {

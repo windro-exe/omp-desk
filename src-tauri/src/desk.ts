@@ -90,6 +90,27 @@ export default function (pi: any) {
 		if (args) pi.sendUserMessage(args)
 	})
 
+	// ---- names ----
+	// The terminal has the title model name a session after its first message; omp keeps that from anything that drives it.
+	let naming = false
+	pi.on("message_end", async (e: any) => {
+		const s = main()
+		if (e.message.role !== "user" || naming || !s || s.sessionName) return
+		const id = s.sessionManager.getSessionId()
+		const said = [...s.sessionManager.getBranch().flatMap((x: any) => (x.type === "message" && x.message.role === "user" ? [x.message] : [])), e.message]
+		const words = (c: any) => (typeof c === "string" ? c : c.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n"))
+		naming = true
+		// Not waited for: the answer goes on meanwhile. omp gives nothing for a mere greeting, so the next message tries again.
+		s.generateTitle(said.map((m: any) => words(m.content)).join("\n\n").slice(0, 4000))
+			.then(async (title: string | null) => {
+				if (!title || s.sessionName || s.sessionManager.getSessionId() !== id) return
+				await s.sessionManager.setSessionName(title, "auto")
+				tell({ named: title })
+			})
+			.catch(() => {}) // It keeps its first words as a name.
+			.finally(() => (naming = false))
+	})
+
 	// ---- models for other jobs ----
 	// omp's own `set_model` moves the session to that model whatever the role, and does not save it.
 	command("desk-role", "Which model does a job, now and in new sessions", (args, _, s) => {

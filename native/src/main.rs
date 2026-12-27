@@ -160,7 +160,8 @@ impl App {
         let look = theme::look(&prefs.theme, &prefs.accent, &[]);
         dress(&cc.egui_ctx, &look);
         fonts::set(&cc.egui_ctx, &prefs.sans, &prefs.mono);
-        let start = start::Start::new([look.fg, look.accent, look.peak].map(rgb));
+        let mut start = start::Start::new([look.fg, look.accent, look.peak].map(rgb));
+        start.text = prefs.drafts.get("").cloned().unwrap_or_default();
         let picked: std::sync::Arc<std::sync::Mutex<String>> = std::sync::Arc::default();
         cc.egui_ctx.add_plugin(Picks(picked.clone()));
         Self {
@@ -234,6 +235,29 @@ impl App {
             "copy-file" => {
                 self.kept.clip = d.now().and_then(|v| v.path.clone());
                 d.toast("Copied", Level::Info);
+            }
+            "reload" => {
+                let working = d.tabs.iter().filter(|t| t.busy && !t.service).count();
+                let held = |i: usize, x: usize| i + x > 0;
+                let mut lost = vec![];
+                if working > 0 {
+                    lost.push(format!("omp is working in {}. It stops for a moment and goes on where it was.", if working == 1 { "a session".into() } else { format!("{working} sessions") }));
+                }
+                if held(self.start.images.len(), self.start.extras.len()) || d.views.iter().any(|v| held(v.images.len(), v.extras.len())) {
+                    lost.push("What you attached to a message you have not sent is let go.".into());
+                }
+                if self.settings.guide.unsaved() {
+                    lost.push("A file you changed in the instructions is not saved yet.".into());
+                }
+                if lost.is_empty() {
+                    return self.act(ctx, d, "reload now");
+                }
+                (self.kept.losing, self.kept.sheet) = (lost.join(" "), Some("reload"));
+            }
+            "reload now" => {
+                if let Err(e) = update::reload(ctx) {
+                    d.toast(format!("The app could not be started again: {e}"), Level::Error);
+                }
             }
             "bigger" => d.prefs.size = (d.prefs.size + 1.0).min(20.0),
             "smaller" => d.prefs.size = (d.prefs.size - 1.0).max(11.0),
@@ -330,7 +354,7 @@ impl eframe::App for App {
         if !self.guest {
             let back = tray::BACK.load(Ordering::Relaxed);
             self.hand.host.leave(back, front);
-            log::end(if back { "omp desk made way for a new version" } else { "omp desk was quit" });
+            log::end(if back { "omp desk was started again" } else { "omp desk was quit" });
         }
         install::stop();
         if self.setup.as_ref().is_some_and(|s| s.step == setup::Step::Gone) {
@@ -589,6 +613,9 @@ impl eframe::App for App {
             ctx.copy_text(t);
         }
 
+        if d.prefs.drafts.get("").map_or("", String::as_str) != self.start.text {
+            if self.start.text.is_empty() { drop(d.prefs.drafts.remove("")) } else { drop(d.prefs.drafts.insert(String::new(), self.start.text.clone())) }
+        }
         let drawer = self.kept.panel.unwrap_or_default();
         if d.prefs.drawer != drawer {
             d.prefs.drawer = drawer.into();
@@ -1018,13 +1045,14 @@ fn frame(ui: &mut Ui, kit: &Kit, window: Rect) {
     let look = kit.look;
     let ctx = ui.ctx().clone();
     let full = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-    for (i, (icon, label, does)) in [("x", "Close", ViewportCommand::Close), ("square", "Maximise", ViewportCommand::Maximized(!full)), ("minus", "Minimise", ViewportCommand::Minimized(true))].into_iter().enumerate() {
+    for (i, (icon, label, does)) in [("x", "Close", ViewportCommand::Close), (if full { "copy" } else { "square" }, if full { "Restore" } else { "Maximise" }, ViewportCommand::Maximized(!full)), ("minus", "Minimise", ViewportCommand::Minimized(true))].into_iter().enumerate() {
         let r = Rect::from_center_size(pos2(window.max.x - 22.0 - i as f32 * 44.0, 17.0), vec2(44.0, 34.0));
         let res = press(ui, r, label, label);
         if res.hovered() {
             ui.painter().rect_filled(r, 0.0, if i == 0 { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { look.wash });
         }
-        art::icon(ui.painter(), icon, r.center(), 13.0, if res.hovered() && i == 0 { Color32::WHITE } else { look.ink2 });
+        // Windows' sign for it has the window in front at the lower left.
+        art::turned(ui.painter(), icon, r.center(), 13.0, if res.hovered() && i == 0 { Color32::WHITE } else { look.ink2 }, if icon == "copy" { std::f32::consts::FRAC_PI_2 } else { 0.0 });
         if res.clicked() {
             ctx.send_viewport_cmd(does);
         }

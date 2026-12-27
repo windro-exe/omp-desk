@@ -1,13 +1,11 @@
 // The Markdown files omp takes its instructions from, and those of a project, to read and change.
 import { createEffect, createResource, createSignal, For, on, Show } from 'solid-js'
-import { place, setOverlay, setPlace } from '../panel'
+import { drafts, place, setDrafts, setOverlay, setPlace, type Draft } from '../panel'
 import { act, ask, nameOf, recentFolders, short, state, toast, view } from '../store'
 import { Icon, Long, Menu } from '../ui'
 
 type Note = { group: string; name: string; text: string; path: string; at: number | null }
-type Draft = { text: string; at: number | null }
 /** What was typed and not saved yet, by its file. It waits here while you look elsewhere. */
-const [drafts, setDrafts] = createSignal<Record<string, Draft>>({})
 const keep = (path: string, d?: Draft) => setDrafts(({ [path]: _, ...rest }) => (d ? { ...rest, [path]: d } : rest))
 const [chosen, setChosen] = createSignal<string>()
 /** Asked for from the project: its files stand first. */

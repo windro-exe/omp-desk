@@ -146,6 +146,10 @@ pub struct Kept {
     pub edit: Option<Edit>,
     /// The view that goes back to its end.
     pub end: Option<String>,
+    /// Where to open the settings, and what to look for there.
+    pub wanted: Option<(String, String)>,
+    /// What a reload would interrupt or lose, while it waits for a yes.
+    pub losing: String,
     /// The project whose instructions were asked for.
     pub guide: Option<String>,
     /// What is typed into each view's box.

@@ -2,7 +2,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { once } from './Asks'
 import { cross } from './crossing'
-import { shortcutText } from './keys'
+import { ACTIONS, shortcutText } from './keys'
 import { Island, Mark, type Mood } from './line'
 import { flow, springy } from './motion'
 import { offered, told } from './update'
@@ -10,7 +10,7 @@ import { askText, overlay, page, setDoomed, setEarlier, setOverlay, setPlace, se
 import { copying, offer, reveal } from './Names'
 import { prefs, setPref } from './prefs'
 import { instruct } from './settings/Instructions'
-import { openTabs, act, answer, ask, closeView, command, copyPath, here, hostName, hosts, isDesktop, isHidden, isPinned, loadSessions, nameOf, newSession, openSession, set, state, titleOf, view, viewOfTab, wide, type Session, type Tab, type View } from './store'
+import { openTabs, act, answer, ask, busy, closeView, command, copyPath, here, hostName, hosts, isDesktop, isHidden, isPinned, loadSessions, nameOf, newSession, openSession, restart, set, state, titleOf, view, viewOfTab, wide, type Session, type Tab, type View } from './store'
 import { ago, Icon, IconButton, Menu, rank, strip, type Choice } from './ui'
 import { rippleFrom, wake, world } from './world'
 
@@ -102,6 +102,7 @@ const menuFor = (s: Session) => () => {
 		v && { label: 'Rename', icon: 'pencil', run: () => renameSession(v) },
 		older.length > 0 && { label: 'Earlier versions', icon: 'history', hint: `${older.length}`, run: () => setEarlier(s) },
 		{ label: 'Copy file path', icon: 'copy', run: () => copyPath(s.path) },
+		!!v?.tab && !busy(v) && { label: 'Reload this session', icon: 'refresh-cw', run: () => act(restart(v.id)) },
 		v && { label: v.tab ? 'Close and stop omp' : 'Close', icon: 'x', apart: true, run: () => act(closeView(v.id)) },
 		{ label: 'Delete', icon: 'trash-2', danger: true, apart: !v, run: () => setDoomed({ path: s.path, name: s.title || s.first || 'Untitled' }) },
 	]
@@ -305,6 +306,9 @@ function Dock(p: { rail: boolean }) {
 	return (
 		<div ref={box} class="side-dock" onPointerMove={near} onPointerLeave={() => [...box.children].forEach(b => (b as HTMLElement).style.setProperty('--near', '0'))}>
 			<For each={items.filter(i => i[2] !== 'phone' || isDesktop)}>{([icon, label, to]) => <IconButton icon={icon} label={label} tip={p.rail ? 'right' : 'up'} size={18} active={overlay() === to} onClick={() => (setSheet(false), setOverlay(overlay() === to ? '' : to))} />}</For>
+			<Show when={wide()} fallback={<IconButton icon="command" label="Commands" size={18} onClick={() => setOverlay('palette')} />}>
+				<IconButton icon="refresh-cw" label="Reload the app" tip={p.rail ? 'right' : 'up'} size={18} onClick={() => ACTIONS.find(a => a.id === 'reload')!.run()} />
+			</Show>
 		</div>
 	)
 }

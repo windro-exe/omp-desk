@@ -165,6 +165,8 @@ export function Picker<T>(p: {
 	placeholder: string
 	items: (query: string) => T[]
 	row: (item: T) => JSX.Element
+	/** The name of the group an entry belongs to; it stands over the first of them. */
+	group?: (item: T) => string
 	onPick: (item: T, e: Event) => void
 	onClose: () => void
 	onMove?: (item: T) => void
@@ -180,7 +182,7 @@ export function Picker<T>(p: {
 		const item = items()[i()]
 		const n = i()
 		// The first run comes before the dialog is on screen, where nothing can scroll.
-		requestAnimationFrame(() => list?.children[n]?.scrollIntoView({ block: 'nearest' }))
+		requestAnimationFrame(() => (n ? list?.querySelector(`#pick-${n}`)?.scrollIntoView({ block: 'nearest' }) : list?.scrollTo(0, 0)))
 		if (item !== undefined) p.onMove?.(item)
 	})
 	const keys = (e: KeyboardEvent) => {
@@ -202,9 +204,12 @@ export function Picker<T>(p: {
 			<div ref={list} class="picker-list" id="picker-list" role="listbox" aria-label={p.label}>
 				<For each={items()} fallback={<p class="empty">{p.empty ?? 'Nothing matches.'}</p>}>
 					{(item, n) => (
-						<div id={`pick-${n()}`} role="option" aria-selected={n() === i()} class="pick" onPointerMove={() => setI(n())} onClick={e => p.onPick(item, e)}>
-							{p.row(item)}
-						</div>
+						<>
+							<Show when={p.group && (!n() || p.group(items()[n() - 1]) !== p.group(item))}><h3 role="presentation">{p.group!(item)}</h3></Show>
+							<div id={`pick-${n()}`} role="option" aria-selected={n() === i()} class="pick" onPointerMove={() => setI(n())} onClick={e => p.onPick(item, e)}>
+								{p.row(item)}
+							</div>
+						</>
 					)}
 				</For>
 			</div>
@@ -231,6 +236,9 @@ export function score(text: string, q: string) {
 	}
 	return Math.max(1, 500 - gaps * 4 - t.length / 100)
 }
+/** Puts what was found under its groups, the group with the best find first, and takes `most` of each. */
+export const byGroup = <T extends { group: string }>(list: T[], most: number) =>
+	[...new Set(list.map(x => x.group))].flatMap(g => list.filter(x => x.group === g).slice(0, most))
 /** Best first. Letters found here and there only count when nothing has the words themselves. */
 export const rank = <T,>(list: T[], q: string, text: (t: T) => string) => {
 	if (!q) return list

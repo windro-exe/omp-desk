@@ -1,11 +1,12 @@
 import { createMemo, createResource, createSignal, For, lazy, Match, onCleanup, onMount, Show, Switch as Pick } from 'solid-js'
 import { Compact, Modes, Palette } from './Commands'
 import { Island, Lettering } from './line'
-import { dialog, doomed, earlier, page, question, setDoomed, setEarlier, setOverlay } from './panel'
+import { dialog, doomed, earlier, losing, page, question, setDoomed, setEarlier, setLosing, setOverlay } from './panel'
 import { setCwd } from './setup'
 import { Choice, Pi } from './parts'
 import { act, addressOf, ask, copyPath, ensure, family, forget, here, hostName, hosts, isDesktop, isHidden, join, leave, nameOf, newSession, openTabs, pairingIn, parsePairing, recentFolders, rpc, setView, short, state, toast, view, reaches, type Session } from './store'
 import { open } from './Sidebar'
+import { startAgain } from './keys'
 import { GREY } from './theme'
 import { ago, Dialog, duration, Icon, IconButton, Picker, rank, Switch } from './ui'
 import { offered, take, told } from './update'
@@ -363,6 +364,17 @@ function Delete() {
 	)
 }
 
+const Reload = () => (
+	<Dialog label="Reload the app?" onClose={() => setLosing('')} class="question">
+		<h2>Reload the app?</h2>
+		<p>{losing()}</p>
+		<footer>
+			<button type="button" class="button" autofocus onClick={() => setLosing('')}>Not now</button>
+			<button type="button" class="button primary" onClick={() => (setLosing(''), startAgain())}>Reload</button>
+		</footer>
+	</Dialog>
+)
+
 export function Overlays() {
 	return (
 		<>
@@ -381,6 +393,7 @@ export function Overlays() {
 				<Question />
 			</Show>
 			<Show when={doomed()} keyed><Delete /></Show>
+			<Show when={losing()}><Reload /></Show>
 			<Show when={earlier()} keyed>{s => <Earlier s={s} />}</Show>
 		</>
 	)

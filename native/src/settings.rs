@@ -196,7 +196,7 @@ fn place(id: &str) -> (String, String) {
         _ => ("advanced".into(), human(p)),
     }
 }
-fn gather(d: &Desk) -> Vec<Arc<Entry>> {
+pub fn gather(d: &Desk) -> Vec<Arc<Entry>> {
     let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let own = APP.iter().map(|a| Entry { id: format!("app.{}", a[0]), cat: a[1].into(), name: a[2].into(), text: a[3].into(), group: "This app".into() });
     let roles = list_of(&T["roles"]).filter(|r| r[0] != "").map(|r| {
@@ -230,7 +230,7 @@ pub struct Mine {
 }
 impl Mine {
     fn new(d: &Desk) -> Self {
-        let small = Prefs { drafts: Default::default(), history: vec![], ..d.prefs.clone() };
+        let small = Prefs { drafts: Default::default(), history: vec![], recent: vec![], ..d.prefs.clone() };
         Self { now: json!(small), usual: json!(Prefs::default()) }
     }
     fn is(&self, d: &Desk, e: &Entry) -> bool {
@@ -281,6 +281,15 @@ pub fn usual_key(id: &str) -> &'static str {
     list_of(&T["actions"]).find(|a| a["id"] == id).and_then(|a| a["key"].as_str()).unwrap_or_default()
 }
 /// Every action the app has: its id, its name, its icon.
+/// In the command menu, by group; the rest are about this session.
+pub fn group(action: &str) -> &'static str {
+    let of = |k: &str| list_of(&T[k]).any(|a| a == action);
+    if of("places") { "Go to" } else if of("app") { "App" } else { "This session" }
+}
+/// Words people type that the names do not hold.
+pub fn also(id: &str) -> &'static str {
+    T["also"][id].as_str().unwrap_or_default()
+}
 pub fn actions() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
     let s = |v: &'static Value| v.as_str().unwrap_or_default();
     list_of(&T["actions"]).filter(|a| a["id"] != "hosts").map(move |a| (s(&a["id"]), s(&a["label"]), s(&a["icon"])))
@@ -333,7 +342,7 @@ pub struct Settings {
     leaving: String,
     pick: Option<(String, String)>,
     pub providers: providers::Providers,
-    guide: crate::guide::Guide,
+    pub guide: crate::guide::Guide,
 }
 impl Settings {
     pub fn entry(&self, id: &str) -> Option<Arc<Entry>> {
@@ -387,6 +396,13 @@ impl Settings {
 
     pub fn page(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, r: Rect) {
         let look = kit.look;
+        if let Some((place, query)) = kit.kept.wanted.take() {
+            if !place.is_empty() {
+                self.place = place;
+            }
+            self.query = query;
+            self.only_mine = false;
+        }
         if let Some(cwd) = kit.kept.guide.take() {
             self.place = "instructions".into();
             self.query.clear();
@@ -1150,7 +1166,7 @@ impl Settings {
     }
 }
 const STEPS: [&str; 3] = ["defaultThinkingLevel", "task.maxEffort", "app.size"];
-fn cats() -> impl Iterator<Item = &'static Value> {
+pub fn cats() -> impl Iterator<Item = &'static Value> {
     list_of(&T["shelves"]).flat_map(|s| list_of(&s[1]))
 }
 /// Asks the host for a change, and has what depends on it read again.

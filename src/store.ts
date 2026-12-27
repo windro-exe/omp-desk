@@ -219,6 +219,12 @@ async function onLink(s: LinkState) {
 			if (tab) (setView(v.id, 'tab', tab), act(sync(v.id)))
 		}
 		await loadSessions()
+		const back = sessionStorage.getItem('omp.back')
+		sessionStorage.removeItem('omp.back')
+		if (back) {
+			const s = JSON.parse(back)
+			act(openSession({ ...s, tab: hello.tabs.find((t: Tab) => t.path === s.path)?.id }))
+		}
 		openTold()
 		set('settings', reconcile(await ask('settings')))
 	} catch (e: any) {
@@ -456,6 +462,7 @@ function onUi(id: string, f: any) {
 		case 'setStatus':
 			// Leaving vibe mode ends its workers.
 			if (f.statusKey === VIBE && !f.statusText) setView(id, 'agents', reconcile(Object.fromEntries(Object.entries(state.views[id].agents).filter(([, a]) => !tierOf(a)))))
+			if (f.statusKey === 'desk' && f.statusText && JSON.parse(f.statusText).named) refreshState(id)
 			return setView(id, 'status', f.statusKey, f.statusText)
 		case 'setWidget':
 			return setView(id, 'widgets', f.widgetKey, f.widgetLines)

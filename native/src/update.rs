@@ -132,15 +132,23 @@ pub fn start(ctx: &Context) -> bool {
     });
     old
 }
+/// Ends the app for one that was started and waits for it: what omp works on is cut off so that it can go on.
+fn make_way(ctx: &Context) {
+    #[cfg(windows)]
+    for on in [&crate::tray::BACK, &crate::tray::QUIT] {
+        on.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    ctx.request_repaint();
+}
+/// Starts the app anew.
+pub fn reload(ctx: &Context) -> std::io::Result<()> {
+    Command::new(std::env::current_exe()?).args(["--after", &std::process::id().to_string()]).spawn()?;
+    make_way(ctx);
+    Ok(())
+}
 fn restart(ctx: &Context) {
     match swap() {
-        Ok(()) => {
-            #[cfg(windows)]
-            for on in [&crate::tray::BACK, &crate::tray::QUIT] {
-                on.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            ctx.request_repaint();
-        }
+        Ok(()) => make_way(ctx),
         Err(e) => {
             crate::log::warn(format!("Update: {}", crate::log::plain(&e)));
             let mut up = UP.lock().unwrap();

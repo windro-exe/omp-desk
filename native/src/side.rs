@@ -83,15 +83,7 @@ fn groups<'a>(d: &'a Desk) -> Vec<Group<'a>> {
     out.retain(|g| !g.tabs.is_empty() || !g.saved.is_empty());
     out
 }
-/// A moment written as `2026-12-26T03:14:15.000Z`, in ms.
-pub fn when(t: &str) -> f64 {
-    let n: Vec<i64> = t.split(|c: char| !c.is_ascii_digit()).take(6).filter_map(|x| x.parse().ok()).collect();
-    let [y, m, d, h, min, s] = n[..] else { return 0.0 };
-    // Days since 1970, by the calendar that starts its years in March.
-    let y = if m <= 2 { y - 1 } else { y };
-    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * ((m + 9) % 12) + 2) / 5 + d - 719_469;
-    ((((days * 24 + h) * 60 + min) * 60 + s) * 1000) as f64
-}
+pub use crate::sessions::when;
 pub fn ago(ms: f64) -> String {
     let s = (crate::convo::now_ms() - ms) / 1000.0;
     match s {
@@ -167,14 +159,14 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
     y += 33.5;
 
     // the pages at the foot: icons that rise to meet the pointer
-    let items = [("settings", "Settings", "settings"), ("palette", "Themes", "themes"), ("puzzle", "Plugins", "plugins"), ("key-round", "Providers", "providers"), ("gauge", "Usage limits", "usage"), ("smartphone", "Phone", "phone")];
+    let items = [("settings", "Settings", "settings"), ("palette", "Themes", "themes"), ("puzzle", "Plugins", "plugins"), ("key-round", "Providers", "providers"), ("gauge", "Usage limits", "usage"), ("smartphone", "Phone", "phone"), ("refresh-cw", "Reload the app", "reload")];
     let foot = if rail { items.len() as f32 * 38.0 + 16.0 } else { 58.0 };
     let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|_| kit.moving);
     for (i, (icon, label, to)) in items.into_iter().enumerate() {
         let at = if rail { pos2(r.center().x, r.max.y - foot + 27.0 + i as f32 * 38.0) } else { pos2(10.0 + (w - 12.0) * (i as f32 + 0.5) / items.len() as f32, r.max.y - 33.0) };
         let near = pointer.map_or(0.0, |q| if q.x < r.max.x && q.y > r.max.y - foot { (1.0 - if rail { q.y - at.y } else { q.x - at.x }.abs() / 74.0).max(0.0) } else { 0.0 });
         let near = ui.ctx().animate_value_with_time(Id::unique(("rise", i)), near, 0.12);
-        let b = Rect::from_center_size(at, vec2(40.0, 38.0));
+        let b = Rect::from_center_size(at, vec2(if rail { 40.0 } else { ((w - 12.0) / items.len() as f32).min(40.0) }, 38.0));
         let hit = press(ui, b, to, label);
         if hit.hovered() || seen.page == to {
             p.rect_filled(b.translate(vec2(0.0, near * -5.0)), 10.0, if seen.page == to { look.glow } else { look.wash });
@@ -379,6 +371,13 @@ impl Row {
             }).hint(s.versions.len().to_string()));
         }
         list.push(copying("Copy file path", s.path.clone()));
+        if let Some(v) = v.filter(|v| v.tab.is_some() && !v.busy()) {
+            let id = v.id.clone();
+            list.push(choice("refresh-cw", "Reload this session", move |h, _, _| {
+                let me = h.clone();
+                h.run(async move { me.restart(&id).await });
+            }));
+        }
         list[from].apart = true;
         if let Some(v) = v {
             let id = v.id.clone();
