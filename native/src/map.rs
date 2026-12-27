@@ -61,7 +61,7 @@ fn peaks(d: &Desk, done: &HashSet<String>) -> Vec<Peak> {
         add(id, &t.cwd, s.map_or(0.0, |s| s.size), tab_title(d, t), at, mood, does, Some(t.id.clone()), t.path.clone());
     }
     // shortcut: the newest 400 sessions, raise it once laying out more takes less than a blink.
-    let mut rest: Vec<_> = d.sessions.iter().filter(|s| s.fork.is_none() && !open.contains(s.path.as_str())).collect();
+    let mut rest: Vec<_> = d.sessions.iter().filter(|s| !s.hidden && !open.contains(s.path.as_str())).collect();
     rest.sort_by(|a, b| b.modified.total_cmp(&a.modified));
     for s in rest.into_iter().take(400) {
         add(&s.path, &s.cwd, s.size, session_title(s), s.modified, Mood::Idle, ago(s.modified), None, Some(s.path.clone()));

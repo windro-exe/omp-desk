@@ -2,7 +2,7 @@
 import { batch, createRoot, createSignal } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
 import type { Extra } from './Attach'
-import { applyFrame, fromEntries, note, type Convo } from './convo'
+import { applyFrame, cutOff, fromEntries, note, stillLive, type Convo } from './convo'
 import { Link, type Endpoint, type LinkState } from './link'
 import { prefs, setPref } from './prefs'
 import { setUserThemes } from './theme'
@@ -10,7 +10,7 @@ import { copyText } from './ui'
 import { onWatch, watcher, watching } from './watch'
 
 export type Tab = { id: string; cwd: string; path: string | null; service?: boolean; ready: boolean; busy: boolean; title: string | null; asks: any[]; chrome: any[] }
-export type Session = { path: string; id: string; cwd: string; title: string | null; first: string; modified: number; size: number; fork?: string }
+export type Session = { path: string; id: string; cwd: string; title: string | null; first: string; modified: number; size: number; fork?: string; hidden?: boolean; versions?: { path: string; id: string; last: number; said: string }[] }
 
 /** One open conversation. It may be only a saved file (`tab` unset) until something needs omp itself. */
 export type View = Convo & {
@@ -260,7 +260,7 @@ function onTabs(tabs: Tab[]) {
 		}
 	}
 	for (const v of Object.values(state.views)) {
-		if (v.tab && !tabs.some(t => t.id === v.tab)) setView(v.id, { tab: undefined, starting: false, asks: [], activity: '' })
+		if (v.tab && !tabs.some(t => t.id === v.tab)) (setView(v.id, { tab: undefined, starting: false, asks: [], activity: '' }), cutOff(convo(v.id)))
 	}
 }
 
@@ -540,8 +540,8 @@ export async function loadEntries(id: string) {
 		// omp may stand on another branch than the newest entry in the file.
 		const at = v.tab && r.leaf ? (await rpc(id, 'get_entries', { since: r.leaf })).leafId : undefined
 		if (at && at !== r.leaf) r = await ask('read', { path: v.path, leaf: at, limit: PAGE })
-		const live = v.items.filter(i => i.k === 'assistant' && i.live)
 		const { items, tools } = fromEntries(r.entries)
+		const live = stillLive(v.items, items)
 		// Calls without a saved result are running if omp is, and were cut off if it is not.
 		batch(() => {
 			setView(id, { items: [...items, ...live], tools: { ...v.tools, ...tools }, more: r.more, leaf: r.leaf })
@@ -714,6 +714,14 @@ export const titleOf = (v: View) => {
 	const first = v.items.find(i => i.k === 'user') as any
 	return readable(v.st?.sessionName ?? '') || s?.title || s?.first || first?.blocks.find((b: any) => b.t === 'text')?.text || 'New session'
 }
+/** An older version of another session, or an agent's own. A computer from before 0.7.1 does not say, and cannot name the versions. */
+export const isHidden = (s: Session) => s.hidden ?? /^(rewind|edit|retry|task)$/.test(s.fork ?? '')
+/** Every file of the conversation this one belongs to. */
+export function family(path: string) {
+	const s = state.sessions.find(s => s.path === path || s.versions?.some(v => v.path === path))
+	return s ? [s.path, ...(s.versions ?? []).map(v => v.path)] : [path]
+}
+export const isPinned = (s: Session) => [s, ...(s.versions ?? [])].some(x => prefs.pins.includes(x.id))
 /** Folders with sessions in them, latest first; Windows writes the same one in several ways. */
 export const recentFolders = () => [...new Map(state.sessions.map(s => [s.cwd.replace(/\\/g, '/').toLowerCase(), s.cwd])).values()]
 export const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path

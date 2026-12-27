@@ -1,10 +1,10 @@
 import { createMemo, createResource, createSignal, For, lazy, Match, onCleanup, onMount, Show, Switch as Pick } from 'solid-js'
 import { Compact, Modes, Palette } from './Commands'
 import { Island, Lettering } from './line'
-import { dialog, doomed, page, question, setDoomed, setOverlay } from './panel'
+import { dialog, doomed, earlier, page, question, setDoomed, setEarlier, setOverlay, setPage } from './panel'
 import { setCwd } from './setup'
 import { Choice, Pi } from './parts'
-import { act, addressOf, ask, copyPath, ensure, forget, here, hostName, hosts, isDesktop, join, leave, nameOf, newSession, openTabs, pairingIn, parsePairing, recentFolders, rpc, setView, short, state, toast, view, reaches, type Session } from './store'
+import { act, addressOf, ask, copyPath, ensure, family, forget, here, hostName, hosts, isDesktop, isHidden, join, leave, nameOf, newSession, openSession, openTabs, pairingIn, parsePairing, recentFolders, rpc, setView, short, state, toast, view, reaches, type Session } from './store'
 import { open } from './Sidebar'
 import { GREY } from './theme'
 import { ago, Dialog, duration, Icon, IconButton, Picker, rank, Switch } from './ui'
@@ -26,7 +26,7 @@ const Sessions = () => (
 	<Picker
 		label="Switch session"
 		placeholder="Search sessions by name, first message or folder"
-		items={q => rank(state.sessions, q, s => `${s.title ?? ''} ${s.first} ${nameOf(s.cwd)}`).slice(0, 200)}
+		items={q => rank(state.sessions.filter(s => !isHidden(s)), q, s => `${s.title ?? ''} ${s.first} ${nameOf(s.cwd)}`).slice(0, 200)}
 		onClose={close}
 		onPick={(s: Session) => (close(), open(s))}
 		row={s => (
@@ -333,19 +333,31 @@ function Question() {
 	)
 }
 
+/** What you left behind by going back in a conversation. Each opens as it was. */
+const Earlier = (p: { s: Session }) => (
+	<Dialog label="Earlier versions" onClose={() => setEarlier()} class="question earlier">
+		<h2>Earlier versions</h2>
+		<p>Each is this conversation as it was before you went back in it.</p>
+		<ul>
+			<For each={p.s.versions}>{v => <li><button type="button" class="option" onClick={() => (setEarlier(), setPage(''), act(openSession({ path: v.path, cwd: p.s.cwd })))}><span>{v.said || 'Without a message'}</span><time>{ago(v.last)}</time></button></li>}</For>
+		</ul>
+	</Dialog>
+)
+
 function Delete() {
 	const s = doomed()!
-	const open = () => openTabs().find(t => t.path === s.path)
+	const all = family(s.path)
+	const busy = () => openTabs().some(t => t.path && all.includes(t.path) && t.busy)
 	const no = () => setDoomed()
-	const yes = () => (no(), act(ask('delete', { path: s.path }).then(() => toast('In the Recycle Bin', 'info'))))
+	const yes = () => (no(), act(ask('delete', { path: s.path, all: true }).then(() => toast('In the Recycle Bin', 'info'))))
 	return (
 		<Dialog label="Delete this session?" onClose={no} class="question">
 			<h2>Delete this session?</h2>
 			<p class="doomed">{s.name}</p>
-			<p>{open()?.busy ? 'omp is still working in it and will be stopped. ' : ''}It goes to the Recycle Bin{isDesktop ? '' : ' on your computer'}. Your project’s files stay as they are.</p>
+			<p>{busy() ? 'omp is still working in it and will be stopped. ' : ''}{all.length > 1 ? `All ${all.length} versions of it go` : 'It goes'} to the Recycle Bin{isDesktop ? '' : ' on your computer'}. Your project’s files stay as they are.</p>
 			<footer>
 				<button type="button" class="button" autofocus onClick={no}>Keep it</button>
-				<button type="button" class="button primary danger" onClick={yes}>Delete</button>
+				<button type="button" class="button primary danger" onClick={yes}>{all.length > 1 ? 'Delete all' : 'Delete'}</button>
 			</footer>
 		</Dialog>
 	)
@@ -369,6 +381,7 @@ export function Overlays() {
 				<Question />
 			</Show>
 			<Show when={doomed()} keyed><Delete /></Show>
+			<Show when={earlier()} keyed>{s => <Earlier s={s} />}</Show>
 		</>
 	)
 }

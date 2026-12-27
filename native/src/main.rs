@@ -957,24 +957,27 @@ fn dialogs(ui: &mut Ui, kit: &mut Kit, window: Rect) {
 fn delete(ui: &mut Ui, kit: &mut Kit, d: &Desk) {
     let Some((path, name)) = kit.kept.doomed.clone() else { return };
     let look = kit.look;
-    let busy = d.views.iter().any(|v| v.path.as_ref() == Some(&path) && v.busy()) || d.tabs.iter().any(|t| t.path.as_ref() == Some(&path) && t.busy);
+    let all = d.family(&path);
+    let ours = |p: &Option<String>| p.as_ref().is_some_and(|p| all.contains(p));
+    let busy = d.views.iter().any(|v| ours(&v.path) && v.busy()) || d.tabs.iter().any(|t| ours(&t.path) && t.busy);
     let (mut yes, mut no) = (false, false);
     let shut = sheet(ui, kit, "delete", 460.0, |ui, kit, w| {
         head(ui, kit, "Delete this session?", "", w);
         words(ui, kit, say(&name.chars().take(160).collect::<String>(), mid(14.6), 22.0, look.fg, w), 0.0);
         ui.add_space(8.0);
+        let what = if all.len() > 1 { format!("All {} versions of it go", all.len()) } else { "It goes".into() };
         let stop = if busy { "omp is still working in it and will be stopped. " } else { "" };
-        words(ui, kit, say(&format!("{stop}It goes to the Recycle Bin. Your project’s files stay as they are."), sans(14.0), 21.0, look.ink2, w), 0.0);
+        words(ui, kit, say(&format!("{stop}{what} to the Recycle Bin. Your project’s files stay as they are."), sans(14.0), 21.0, look.ink2, w), 0.0);
         ui.add_space(20.0);
         let (_, r) = ui.allocate_space(vec2(w, 36.0));
-        let b = composer::pill(ui, kit, r.min, "Delete", false, true);
+        let b = composer::pill(ui, kit, r.min, if all.len() > 1 { "Delete all" } else { "Delete" }, false, true);
         yes = b.clicked();
         no = composer::pill(ui, kit, pos2(b.rect.max.x + 8.0, r.min.y), "Keep it", false, false).clicked();
     });
     if yes {
         let h = kit.hand.clone();
         kit.hand.run(async move {
-            h.ask("delete", serde_json::json!({ "path": path })).await?;
+            h.ask("delete", serde_json::json!({ "path": path, "all": true })).await?;
             h.with(|d| d.toast("In the Recycle Bin", Level::Info));
             Ok(())
         });

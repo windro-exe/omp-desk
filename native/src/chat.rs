@@ -127,7 +127,7 @@ pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, mime: &str, left: f32, wi
 
 /// Tools that show something of their own to follow or answer are never put away.
 fn own(name: &str) -> bool {
-    matches!(name, "task" | "ask") || name.starts_with("vibe_")
+    matches!(name, "task" | "ask")
 }
 fn is_step(b: Option<&Block>, tools: &str, thinking: &str) -> bool {
     tools != "open" && match b {
@@ -273,7 +273,7 @@ fn unfold(ui: &mut Ui, kit: &mut Kit, key: &str, open: bool, w: f32, draw: impl 
     ui.allocate_space(vec2(w, tall * k));
 }
 /// Steps that follow each other, as one line under the words they belong to. It opens to every one of them.
-fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
+fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, lead: (usize, usize), list: &[(usize, usize)]) {
     let look = kit.look;
     let block = |s: (usize, usize)| &t.blocks(s.0).0[s.1];
     let run = |s: (usize, usize)| if let Block::Tool { id, .. } = block(s) { t.v.convo.tools.get(id) } else { None };
@@ -291,13 +291,14 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
         Some(s) => parts(call(s).into_iter()),
         None => parts(all.into_iter()),
     };
-    // Thinking is only named when there was nothing else.
+    // By where it begins, which stays while more steps join: what you opened does not shut under your eyes.
+    let key = format!("steps {}:{}", t.v.convo.items[lead.0].at, lead.1);
+    let open = kit.is_open(&key, false);
+    // Thinking is only named when there was nothing else. Opened, its words stand below.
     if said.is_empty() {
         let first = thought(now.unwrap_or(list[0])).trim().lines().next().unwrap_or_default().chars().take(160).collect();
-        said.push(Part { name: "thought".into(), on: vec![if now.is_some() { String::new() } else { first }], n: 1, failed: false });
+        said.push(Part { name: "thought".into(), on: vec![if now.is_some() || open { String::new() } else { first }], n: 1, failed: false });
     }
-    let key = format!("steps {}", list.iter().find_map(|s| if let Block::Tool { id, .. } = block(*s) { Some(id.clone()) } else { None }).unwrap_or_else(|| format!("{}:{}", t.v.convo.items[list[0].0].at, list[0].1)));
-    let open = kit.is_open(&key, false);
 
     let (_, r) = ui.allocate_space(vec2(t.w, 38.0));
     let plate = Rect::from_min_max(pos2(r.min.x + 30.0, r.min.y), pos2(r.max.x + 10.0, r.max.y));
@@ -446,6 +447,11 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
 /// A thought as it comes.
 fn musing(ui: &mut Ui, kit: &mut Kit, bare: &str, live: bool, wide: f32) {
     let look = kit.look;
+    // Only its last paragraph is laid out anew for each picture; the rest of a long thought stays as it was drawn.
+    let bare = match bare.rfind('\n').filter(|_| live) {
+        Some(i) => { words(ui, kit, say(&bare[..i], sans(14.0), 21.0, look.ink2, wide), 40.0); &bare[i + 1..] }
+        None => bare,
+    };
     // The newest letters are still signs; they settle into words as the thought goes on.
     let n = bare.chars().count();
     let from = bare.char_indices().nth(n.saturating_sub(if kit.moving && live { 18 } else { 0 })).map_or(bare.len(), |c| c.0);
@@ -650,7 +656,7 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
     for (b, block) in blocks.iter().enumerate() {
         if is_step(Some(block), t.tools, t.thinking) {
             if let Some(list) = run_from(&t.v.convo.items, i, b, t.tools, t.thinking) {
-                steps(ui, kit, t, &list);
+                steps(ui, kit, t, (i, b), &list);
             }
             continue;
         }
@@ -1361,7 +1367,7 @@ mod tests {
     }
     #[test]
     fn steps_are_gathered_over_messages() {
-        let items = [said("a", vec![Block::Text("hi".into()), tool("read"), tool("grep")], None), said("b", vec![Block::Thinking("x".into()), tool("bash")], None), said("c", vec![tool("edit"), Block::Text("done".into()), tool("task")], None)];
+        let items = [said("a", vec![Block::Text("hi".into()), tool("vibe_spawn"), tool("grep")], None), said("b", vec![Block::Thinking("x".into()), tool("bash")], None), said("c", vec![tool("edit"), Block::Text("done".into()), tool("task")], None)];
         assert_eq!(run_from(&items, 0, 1, "preview", "live").unwrap(), [(0, 1), (0, 2), (1, 0), (1, 1), (2, 0)]);
         assert!(run_from(&items, 0, 2, "preview", "live").is_none() && run_from(&items, 1, 0, "preview", "live").is_none() && run_from(&items, 2, 2, "preview", "live").is_none());
         // One that failed is an end of its own.

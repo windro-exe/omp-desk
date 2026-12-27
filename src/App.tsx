@@ -12,7 +12,7 @@ import { ompTheme, Overlays, Pair } from './Overlays'
 import { warm } from './crossing'
 import { watchUpdates } from './update'
 import { watcher } from './watch'
-import { boxTab, doomed, setBoxTab, overlay, page, panel, place, question, setOverlay, setPage, setPanel, setPlace, setSheet, sheet, split, margin, setMargin } from './panel'
+import { boxTab, doomed, earlier, setBoxTab, overlay, page, panel, place, question, setOverlay, setPage, setPanel, setPlace, setSheet, sheet, split, margin, setMargin } from './panel'
 import { Pi, stand } from './parts'
 import { Plugins } from './Plugins'
 import { moving, prefs, setPref } from './prefs'
@@ -125,7 +125,7 @@ export function App() {
 	createEffect(on(() => [state.current, page()], () => setBoxTab(), { defer: true }))
 
 	// On a phone, Back closes whatever is on top instead of leaving the app.
-	const layered = () => !wide() && (!!overlay() || !!panel() || sheet() || !!boxTab() || margin() || !!doomed())
+	const layered = () => !wide() && (!!overlay() || !!panel() || sheet() || !!boxTab() || margin() || !!doomed() || !!earlier())
 	let ours = false
 	const back = () => {
 		if (ours) return void (ours = false) // the step the app took back itself, below

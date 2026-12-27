@@ -52,10 +52,6 @@ pub fn tab_title(d: &Desk, t: &Tab) -> String {
         None => session_of(d, t).map(session_title).unwrap_or_else(|| format!("New in {}", name_of(&t.cwd))),
     }
 }
-/// Going back in a conversation leaves automatic forks behind; omp's own picker folds them too.
-fn listed(s: &Session) -> bool {
-    !matches!(s.fork.as_deref(), Some("rewind" | "edit" | "retry" | "task"))
-}
 struct Group<'a> {
     cwd: &'a str,
     tabs: Vec<&'a Tab>,
@@ -74,10 +70,10 @@ fn groups<'a>(d: &'a Desk) -> Vec<Group<'a>> {
             at(&mut out, &t.cwd);
         }
     }
-    for s in d.sessions.iter().filter(|s| listed(s)) {
+    for s in d.sessions.iter().filter(|s| !s.hidden) {
         match open.iter().find(|t| t.path.as_ref() == Some(&s.path)) {
             Some(t) => drop(at(&mut out, &t.cwd)),
-            None if d.prefs.pins.contains(&s.id) => {}
+            None if s.pinned(&d.prefs.pins) => {}
             None => at(&mut out, &s.cwd).saved.push(s),
         }
     }
@@ -213,7 +209,7 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
         ui.add_space(4.0);
         let open: Vec<&Tab> = d.tabs.iter().filter(|t| !t.service).collect();
         if !s.find.trim().is_empty() {
-            let all: Vec<&Session> = d.sessions.iter().filter(|s| listed(s)).collect();
+            let all: Vec<&Session> = d.sessions.iter().filter(|s| !s.hidden).collect();
             let found = rank(&all, &s.find, |x| format!("{} {} {}", x.title.as_deref().unwrap_or_default(), x.first, name_of(&x.cwd)));
             if found.is_empty() {
                 let (_, r) = ui.allocate_space(vec2(w, 40.0));
@@ -223,7 +219,7 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
             return;
         }
         open.iter().filter(|t| !t.asks.is_empty()).for_each(|t| plates.live(ui, kit, d, t, front, s.done.contains(&t.id), w));
-        let pinned: Vec<&Session> = d.sessions.iter().filter(|x| d.prefs.pins.contains(&x.id) && listed(x) && !open.iter().any(|t| t.path.as_ref() == Some(&x.path))).collect();
+        let pinned: Vec<&Session> = d.sessions.iter().filter(|x| x.pinned(&d.prefs.pins) && !x.hidden && !open.iter().any(|t| t.path.as_ref() == Some(&x.path))).collect();
         if !pinned.is_empty() {
             let (_, r) = ui.allocate_space(vec2(w, 18.0 + 32.0));
             if !rail {
@@ -299,7 +295,7 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
                 }
             }
         }
-        if d.sessions_loaded && !d.sessions.iter().any(listed) && open.is_empty() && !rail {
+        if d.sessions_loaded && d.sessions.iter().all(|s| s.hidden) && open.is_empty() && !rail {
             ui.add_space(12.0);
             words(ui, kit, say("No saved sessions yet. Start one in any folder.", sans(14.0), 21.0, look.ink3, w - 24.0), 12.0);
         }
@@ -345,9 +341,10 @@ impl Row {
         kit.later(move |h, d, _| h.open_session(d, path.as_deref(), &cwd, tab.as_deref()));
     }
     fn menu(&self, ui: &Ui, kit: &mut Kit, d: &Desk, s: &Session, at: Pos2) {
-        let pinned = d.prefs.pins.contains(&s.id);
+        let pinned = s.pinned(&d.prefs.pins);
         let id = s.id.clone();
-        let mut list = vec![choice(if pinned { "pin-off" } else { "pin" }, if pinned { "Unpin" } else { "Pin" }, move |_, d, _| if pinned { d.prefs.pins.retain(|p| *p != id) } else { d.prefs.pins.push(id) })];
+        let ids: Vec<String> = std::iter::once(&s.id).chain(s.versions.iter().map(|v| &v.id)).cloned().collect();
+        let mut list = vec![choice(if pinned { "pin-off" } else { "pin" }, if pinned { "Unpin" } else { "Pin" }, move |_, d, _| if pinned { d.prefs.pins.retain(|p| !ids.contains(p)) } else { d.prefs.pins.push(id) })];
         let v = d.views.iter().find(|v| v.path.as_ref() == Some(&s.path));
         if let Some(v) = v {
             let (id, name) = (v.id.clone(), session_title(s));
@@ -369,6 +366,17 @@ impl Row {
         if let Some(v) = v {
             let id = v.id.clone();
             list.push(choice("download", "Export as HTML", move |h, _, _| crate::bench::export(h, &id)));
+        }
+        if !s.versions.is_empty() {
+            let (older, cwd) = (s.versions.clone(), s.cwd.clone());
+            list.push(choice("history", "Earlier versions", move |_, _, k| {
+                let one = |v: crate::desk::Version| {
+                    let (path, cwd) = (v.path, cwd.clone());
+                    let name = if v.said.is_empty() { "Without a message".into() } else if v.said.chars().count() > 40 { format!("{}…", v.said.chars().take(40).collect::<String>().trim_end()) } else { v.said };
+                    choice("history", name, move |h, d, _| h.open_session(d, Some(&path), &cwd, None)).hint(ago(v.last))
+                };
+                k.menu = Some(crate::pen::Menu::new(at, older.into_iter().map(one).collect()));
+            }).hint(s.versions.len().to_string()));
         }
         list.push(copying("Copy file path", s.path.clone()));
         list[from].apart = true;
@@ -542,7 +550,7 @@ mod tests {
         let mut d = Desk::default();
         d.sessions = vec![session("1", "C:/b"), session("2", "C:/a"), session("3", "c:\\B")];
         d.tabs = vec![tab("t1", "C:/a", Some("2")), tab("t2", "C:/new", None)];
-        d.sessions[2].fork = Some("rewind".into());
+        d.sessions[2].hidden = true;
         let g = groups(&d);
         assert_eq!(g.iter().map(|g| (g.cwd, g.tabs.len(), g.saved.len())).collect::<Vec<_>>(), [("C:/new", 1, 0), ("C:/b", 0, 1), ("C:/a", 1, 0)]);
         // One that waits for you stands on top and nowhere else.

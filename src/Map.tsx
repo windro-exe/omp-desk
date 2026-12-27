@@ -5,7 +5,7 @@ import { Island, Lettering } from './line'
 import { Choice } from './parts'
 import { prefs, setPref } from './prefs'
 import { find, open, pointed, tabDoes, tabMood, tabTitle } from './Sidebar'
-import { nameOf, openTabs, state } from './store'
+import { isHidden, nameOf, openTabs, state } from './store'
 import { ago, Icon, IconButton, rank } from './ui'
 import { behind, world } from './world'
 
@@ -33,7 +33,7 @@ function usePeaks() {
 	return createMemo(() => {
 		const live = [...tabs()].map(([id, t]) => [id, t.cwd, saved().get(id)?.size ?? 0] as const)
 		// shortcut: the newest 400 sessions, raise it once laying out more takes less than a blink.
-		const rest = state.sessions.filter(s => !s.fork && !tabs().has(s.path)).sort((a, b) => b.modified - a.modified).slice(0, 400).map(s => [s.path, s.cwd, s.size] as const)
+		const rest = state.sessions.filter(s => !isHidden(s) && !tabs().has(s.path)).sort((a, b) => b.modified - a.modified).slice(0, 400).map(s => [s.path, s.cwd, s.size] as const)
 		// By file name, which starts with the date: a new session adds a peak and the others stay where they are.
 		return [...live, ...rest].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([id, cwd, bytes]) => known.get(id) ?? (known.set(id, peak(id, cwd, bytes)), known.get(id)!))
 	}, [] as Peak[], { equals: (a, b) => a.length === b.length && a.every((s, i) => s === b[i]) })

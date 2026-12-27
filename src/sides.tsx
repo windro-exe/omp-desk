@@ -167,7 +167,7 @@ export function Drum(p: { v: View }) {
 
 type Said = Extract<Item, { k: 'assistant' }>
 /** Tools that show something of their own to follow or answer are never put away. */
-const OWN = /^(task|ask|vibe_\w+)$/
+const OWN = /^(task|ask)$/
 export const isStep = (b?: Block) => !!b && prefs.tools !== 'open' && (b.t === 'tool' ? !OWN.test(b.name) : b.t === 'thinking' ? prefs.thinking !== 'open' : b.t === 'text' && !b.text)
 
 export type Stop = { key: string; block: Block; item: Said; at: number }
@@ -227,8 +227,8 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop, only: ()
 			const c = s.block as Extract<Block, { t: 'tool' }>
 			return { name: c.name, on: short(c), failed: run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode }
 		})
-		// Thinking is only named when there was nothing else.
-		return calls.length ? partsOf(calls) : [{ name: 'thought', on: [now() ? '' : words(p.list[0]).split('\n')[0].slice(0, 160)], n: 1, failed: false }]
+		// Thinking is only named when there was nothing else. Opened, its words stand below.
+		return calls.length ? partsOf(calls) : [{ name: 'thought', on: [now() || open() ? '' : words(p.list[0]).split('\n')[0].slice(0, 160)], n: 1, failed: false }]
 	})
 	/** What does not fit is counted at the end. A failure is the last to go. */
 	const shown = createMemo(() => {

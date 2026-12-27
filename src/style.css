@@ -1406,6 +1406,9 @@ dialog.picker { margin-top: 11vh; }
 .command-output .code figcaption span { visibility: hidden; }
 .command-output .code pre { background: var(--bg); }
 dialog.question { width: min(420px, calc(100vw - 32px)); }
+.earlier ul { display: grid; gap: 2px; max-height: 50vh; margin: 12px -10px 0; overflow-y: auto; }
+.earlier .option { width: 100%; min-height: 44px; justify-content: space-between; padding: 0 10px; background: none; font-weight: 430; }
+.earlier .option span { display: block; overflow: hidden; text-overflow: ellipsis; } .earlier time { color: var(--ink3); font-size: .875rem; }
 .question h2 { font-size: 1.1rem; }
 .question textarea { field-sizing: content; min-height: 0; max-height: 40vh; resize: none; }
 .question textarea.mono { font-family: var(--mono); overflow-wrap: anywhere; }

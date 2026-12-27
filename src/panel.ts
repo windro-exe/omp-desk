@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js'
 import { added } from './addons'
 import { prefs, setPref } from './prefs'
+import type { Session } from './store'
 
 export type Panel = 'todos' | 'agents' | 'changes' | 'files' | 'tree' | 'aside' | 'info' | `add:${string}`
 export const PANELS: { id: Panel; icon: string; label: string }[] = [
@@ -48,6 +49,8 @@ export const askText = (title: string, value = '', verb = 'Save') =>
 	new Promise<string | null>(ok => setQuestion({ title, value, verb, done: v => (setQuestion(), ok(v)) }))
 
 /** A saved session that waits for a yes before it goes to the bin. */
+/** The session whose earlier versions are listed. */
+export const [earlier, setEarlier] = createSignal<Session>()
 export const [doomed, setDoomed] = createSignal<{ path: string; name: string }>()
 
 /** A file or folder to show in the side panel, once it is open. */

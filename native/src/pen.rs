@@ -39,6 +39,11 @@ pub fn copying(label: &str, text: String) -> Choice {
         d.toast("Copied", crate::convo::Level::Info);
     })
 }
+impl Menu {
+    pub fn new(at: Pos2, list: Vec<Choice>) -> Self {
+        Self { at, list, born: 0.0, on: None, go: false, shut: false }
+    }
+}
 /// Puts words of the conversation before what you are about to write.
 pub fn quoting(view: &str, text: String) -> Choice {
     let view = view.to_string();
@@ -257,7 +262,7 @@ impl Kit<'_> {
     }
     pub fn menu(&mut self, at: Pos2, list: Vec<Choice>) {
         if !list.is_empty() {
-            self.kept.menu = Some(Menu { at, list, born: self.now, on: None, go: false, shut: false });
+            self.kept.menu = Some(Menu { born: self.now, ..Menu::new(at, list) });
         }
     }
     /// Whether the right button was used here. The first to ask has it, so what lies inside asks before what holds it.

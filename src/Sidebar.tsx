@@ -6,11 +6,11 @@ import { shortcutText } from './keys'
 import { Island, Mark, type Mood } from './line'
 import { flow, springy } from './motion'
 import { offered, told } from './update'
-import { askText, overlay, page, setDoomed, setOverlay, setPlace, setSheet, setSplit } from './panel'
+import { askText, overlay, page, setDoomed, setEarlier, setOverlay, setPlace, setSheet, setSplit } from './panel'
 import { copying, offer, reveal } from './Names'
 import { prefs, setPref } from './prefs'
 import { instruct } from './settings/Instructions'
-import { openTabs, act, answer, ask, closeView, command, copyPath, here, hostName, hosts, isDesktop, loadSessions, nameOf, newSession, openSession, set, state, titleOf, view, viewOfTab, wide, type Session, type Tab, type View } from './store'
+import { openTabs, act, answer, ask, closeView, command, copyPath, here, hostName, hosts, isDesktop, isHidden, isPinned, loadSessions, nameOf, newSession, openSession, set, state, titleOf, view, viewOfTab, wide, type Session, type Tab, type View } from './store'
 import { ago, Icon, IconButton, Menu, rank, strip, type Choice } from './ui'
 import { rippleFrom, wake, world } from './world'
 
@@ -94,11 +94,13 @@ export const Carried = () => (
 )
 
 const menuFor = (s: Session) => () => {
-	const pinned = prefs.pins.includes(s.id)
+	const pinned = isPinned(s)
+	const older = s.versions ?? []
 	const v = Object.values(state.views).find(v => v.path === s.path)
 	return [
-		{ label: pinned ? 'Unpin' : 'Pin', icon: pinned ? 'pin-off' : 'pin', run: () => setPref('pins', pinned ? prefs.pins.filter(x => x !== s.id) : [...prefs.pins, s.id]) },
+		{ label: pinned ? 'Unpin' : 'Pin', icon: pinned ? 'pin-off' : 'pin', run: () => setPref('pins', pinned ? prefs.pins.filter(x => x !== s.id && !older.some(v => v.id === x)) : [...prefs.pins, s.id]) },
 		v && { label: 'Rename', icon: 'pencil', run: () => renameSession(v) },
+		older.length > 0 && { label: 'Earlier versions', icon: 'history', hint: `${older.length}`, run: () => setEarlier(s) },
 		{ label: 'Copy file path', icon: 'copy', run: () => copyPath(s.path) },
 		v && { label: v.tab ? 'Close and stop omp' : 'Close', icon: 'x', apart: true, run: () => act(closeView(v.id)) },
 		{ label: 'Delete', icon: 'trash-2', danger: true, apart: !v, run: () => setDoomed({ path: s.path, name: s.title || s.first || 'Untitled' }) },
@@ -162,10 +164,9 @@ export function Sidebar() {
 	let hover!: HTMLElement
 	const rail = () => wide() && !prefs.sidebar
 	const [limit, setLimit] = createSignal<Record<string, number>>({})
-	// Going back in a conversation leaves automatic forks behind; omp's own picker folds them too.
-	const shown = createMemo(() => state.sessions.filter(s => !/^(rewind|edit|retry|task)$/.test(s.fork ?? '')))
+	const shown = createMemo(() => state.sessions.filter(s => !isHidden(s)))
 	const rest = createMemo(() => shown().filter(s => !openTabs().some(t => t.path === s.path)))
-	const pinned = createMemo(() => rest().filter(s => prefs.pins.includes(s.id)))
+	const pinned = createMemo(() => rest().filter(isPinned))
 	// Only what waits for you leaves its project and stands on top.
 	const waiting = createMemo(() => openTabs().filter(t => t.asks.length))
 	const groups = createMemo(() => {
@@ -180,7 +181,7 @@ export function Sidebar() {
 		for (const s of shown()) {
 			const t = openTabs().find(t => t.path === s.path)
 			if (t) at(t.cwd)
-			else if (!prefs.pins.includes(s.id)) at(s.cwd).saved.push(s)
+			else if (!isPinned(s)) at(s.cwd).saved.push(s)
 		}
 		for (const t of openTabs()) if (!t.asks.length) at(t.cwd).tabs.push(t)
 		for (const [k, g] of by) if (!g.tabs.length && !g.saved.length) by.delete(k)

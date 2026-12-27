@@ -42,7 +42,24 @@ pub struct Session {
     pub modified: f64,
     #[serde(default)]
     pub size: f64,
-    pub fork: Option<String>,
+    /// An older version of another one here, or an agent's own.
+    #[serde(default)]
+    pub hidden: bool,
+    /// What you left behind by going back in it, newest first.
+    #[serde(default)]
+    pub versions: Vec<Version>,
+}
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Version {
+    pub path: String,
+    pub id: String,
+    pub last: f64,
+    pub said: String,
+}
+impl Session {
+    pub fn pinned(&self, pins: &[String]) -> bool {
+        pins.contains(&self.id) || self.versions.iter().any(|v| pins.contains(&v.id))
+    }
 }
 #[derive(Clone, Debug)]
 pub struct Image {
@@ -279,7 +296,15 @@ impl Desk {
                 v.asks.clear();
                 v.sending.clear();
                 v.st["isStreaming"] = false.into();
+                v.convo.cut_off();
             }
+        }
+    }
+    /// Every file of the conversation this one belongs to.
+    pub fn family(&self, path: &str) -> Vec<String> {
+        match self.sessions.iter().find(|s| s.path == path || s.versions.iter().any(|v| v.path == path)) {
+            Some(s) => std::iter::once(&s.path).chain(s.versions.iter().map(|v| &v.path)).cloned().collect(),
+            None => vec![path.into()],
         }
     }
 
@@ -709,10 +734,7 @@ impl Hand {
         self.set(id, |v| v.loading = false);
         match got {
             Ok(r) => self.set(id, |v| {
-                let saved = Convo::from_entries(&r["entries"]);
-                let live = std::mem::take(&mut v.convo.items).into_iter().filter(|i| matches!(i.kind, Kind::Assistant { live: true, .. }));
-                v.convo.items = saved.items.into_iter().chain(live).collect();
-                v.convo.tools.extend(saved.tools);
+                v.convo.renew(Convo::from_entries(&r["entries"]));
                 (v.more, v.leaf) = (r["more"] == true, r["leaf"].as_str().map(String::from));
             }),
             // A new session has no file until its first message.

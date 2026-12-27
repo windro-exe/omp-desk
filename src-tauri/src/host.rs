@@ -938,7 +938,10 @@ impl Host {
                 "name": std::env::var("COMPUTERNAME").ok().or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|n| n.trim().into())),
                 "sep": std::path::MAIN_SEPARATOR_STR, "explorer": open::explorer().map(|e| e.0), "themes": user_themes(),
             }),
-            "sessions" => blocking(|| Ok(sessions::list())).await?,
+            "sessions" => {
+                let open: Vec<String> = self.tabs.lock().unwrap().values().filter_map(|t| t.path.clone()).collect();
+                blocking(move || Ok(sessions::list(&open))).await?
+            }
             "read" => {
                 let (path, leaf, before) = (s("path")?.to_string(), req["leaf"].as_str().map(String::from), req["before"].as_str().map(String::from));
                 let limit = req["limit"].as_u64().unwrap_or(150).min(1000) as usize;
@@ -980,21 +983,28 @@ impl Host {
             // omp writes the file once more as it ends, so that has to be over first.
             "delete" => {
                 let path = s("path")?.to_string();
-                let file = sessions::saved(&path)?;
-                let open = {
+                sessions::saved(&path)?;
+                // An app from before 0.7.1 speaks of one file only, so it gets no more than that.
+                let all = if req["all"] == true { blocking(move || Ok(sessions::versions(&path))).await? } else { vec![path] };
+                let files = all.iter().map(|p| sessions::saved(p)).collect::<Result<Vec<_>, _>>()?;
+                let open: Vec<_> = {
                     let mut tabs = self.tabs.lock().unwrap();
-                    let id = tabs.iter().find(|(_, t)| t.path.as_deref().is_some_and(|p| sessions::saved(p).is_ok_and(|p| p == file))).map(|(id, _)| id.clone());
-                    id.and_then(|id| tabs.remove(&id))
+                    let ids: Vec<_> = tabs.iter().filter(|(_, t)| t.path.as_deref().is_some_and(|p| sessions::saved(p).is_ok_and(|p| files.contains(&p)))).map(|(id, _)| id.clone()).collect();
+                    ids.iter().filter_map(|id| tabs.remove(id)).collect()
                 };
-                if let Some(t) = open {
+                // Every one has ended before the first file goes.
+                for t in open {
                     let ended = t.ended.clone();
                     let _ = t.stdin.send(json!({ "id": "host", "type": "abort" }).to_string());
                     drop(t);
                     self.announce();
                     tokio::time::timeout(Duration::from_secs(20), ended.notified()).await.map_err(|_| "omp has not closed this session yet. Try again in a moment.")?;
                 }
-                blocking(move || sessions::bin(&path)).await?;
-                self.broadcast(&json!({ "ev": "deleted", "path": req["path"] }));
+                for path in all {
+                    let file = path.clone();
+                    blocking(move || sessions::bin(&file)).await?;
+                    self.broadcast(&json!({ "ev": "deleted", "path": path }));
+                }
                 Value::Null
             }
             "send" => {

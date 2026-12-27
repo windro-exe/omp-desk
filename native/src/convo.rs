@@ -308,17 +308,31 @@ impl Convo {
                     self.items.push(it);
                 }
             }
-            "agent_end" => {
-                for i in &mut self.items {
-                    if let Kind::Assistant { live, .. } = &mut i.kind
-                        && std::mem::replace(live, false)
-                    {
-                        i.rev += 1;
-                    }
-                }
-            }
+            "agent_end" => self.settle(),
             _ => {}
         }
+    }
+
+    fn settle(&mut self) {
+        for i in &mut self.items {
+            if let Kind::Assistant { live, .. } = &mut i.kind
+                && std::mem::replace(live, false)
+            {
+                i.rev += 1;
+            }
+        }
+    }
+    /// omp is gone: nothing here thinks or runs any more, though no word of an end came.
+    pub fn cut_off(&mut self) {
+        self.settle();
+        self.tools.retain(|_, r| !matches!(r.state, Step::Running | Step::Waiting));
+        self.items.iter_mut().for_each(|i| i.rev += 1);
+    }
+    /// Takes in what is saved. A message still under way stays, unless its end came while nobody listened.
+    pub fn renew(&mut self, saved: Convo) {
+        let live = std::mem::take(&mut self.items).into_iter().filter(|i| matches!(i.kind, Kind::Assistant { live: true, .. }) && !saved.items.iter().any(|s| s.at == i.at && matches!(s.kind, Kind::Assistant { .. }))).collect::<Vec<_>>();
+        self.items = saved.items.into_iter().chain(live).collect();
+        self.tools.extend(saved.tools);
     }
 
     fn update(&mut self, id: &str, e: &Value) {
@@ -414,6 +428,24 @@ mod tests {
         ]);
         assert_eq!(c.items.len(), 1);
         assert!(matches!(&c.items[0].kind, Kind::Assistant { live: false, error: Some(e), .. } if e == "Stopped"));
+    }
+
+    #[test]
+    fn a_thought_ends_with_omp() {
+        let think = |at: u64| [
+            json!({ "type": "message_start", "messageId": "m", "message": { "role": "assistant", "content": [], "timestamp": at } }),
+            json!({ "type": "message_update", "messageId": "m", "assistantMessageEvent": { "type": "thinking_delta", "contentIndex": 0, "delta": "hm" } }),
+            json!({ "type": "tool_execution_start", "toolCallId": "t" }),
+        ];
+        let mut c = fed(&think(5));
+        c.cut_off();
+        assert!(matches!(&c.items[0].kind, Kind::Assistant { live: false, .. }) && c.tools.is_empty());
+        // The line was down while the message ended: it is saved now, and not there twice.
+        let saved = || Convo::from_entries(&json!([{ "type": "message", "id": "e", "message": { "role": "assistant", "content": "Done", "timestamp": 5 } }]));
+        let (mut ended, mut other) = (fed(&think(5)), fed(&think(6)));
+        ended.renew(saved());
+        other.renew(saved());
+        assert_eq!((ended.items.len(), other.items.len()), (1, 2));
     }
 
     #[test]

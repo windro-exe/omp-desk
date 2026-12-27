@@ -291,7 +291,7 @@ impl Sheets {
         shut
     }
     fn sessions(&mut self, ui: &Ui, kit: &mut Kit, d: &Desk) -> bool {
-        let all: Vec<Item<usize>> = d.sessions.iter().enumerate().map(|(i, x)| {
+        let all: Vec<Item<usize>> = d.sessions.iter().enumerate().filter(|(_, x)| !x.hidden).map(|(i, x)| {
             Item { icon: String::new(), label: session_title(x), hint: String::new(), tag: format!("{}   {}", name_of(&x.cwd), crate::side::ago(x.modified)), key: false, of: i }
         }).collect();
         let mut items = rank(&all, &self.text, |i| { let x = &d.sessions[i.of]; format!("{} {} {}", x.title.as_deref().unwrap_or_default(), x.first, name_of(&x.cwd)) });

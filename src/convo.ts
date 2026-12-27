@@ -158,6 +158,14 @@ export function applyFrame(set: Set, f: any) {
 	}
 }
 
+/** omp is gone: nothing here thinks or runs any more, though no word of an end came. */
+export const cutOff = (set: Set) => set(produce((s: Convo) => {
+	for (const i of s.items) if (i.k === 'assistant') i.live = false
+	for (const [id, t] of Object.entries(s.tools)) if (/^(running|waiting)$/.test(t.state)) delete s.tools[id]
+}))
+/** What is under way and not saved. Its end may have come while the line was down. */
+export const stillLive = (items: Item[], saved: Item[]) => items.filter(i => i.k === 'assistant' && i.live && !saved.some(s => s.k === 'assistant' && s.at === i.at))
+
 function update(s: Convo, id: string, e: any) {
 	let item = s.items.findLast(i => i.key === id)
 	if (!item) {

@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
     fs,
-    io::{self, BufRead, Read},
+    io::{self, BufRead, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -25,7 +25,8 @@ type Stamp = (u128, u64);
 static CACHE: LazyLock<Mutex<HashMap<PathBuf, (Stamp, Value)>>> = LazyLock::new(Default::default);
 
 /// Every top-level session, newest first. Subagent files live one folder deeper and are skipped.
-pub fn list() -> Value {
+/// `open` are the files omp has open now.
+pub fn list(open: &[String]) -> Value {
     let mut cache = CACHE.lock().unwrap();
     let mut out = Vec::new();
     let buckets = fs::read_dir(agent_dir().join("sessions")).into_iter().flatten().flatten();
@@ -47,7 +48,60 @@ pub fn list() -> Value {
         }
     }
     out.sort_by_key(|s| std::cmp::Reverse(s["modified"].as_u64()));
+    gather(&mut out, open);
     Value::Array(out)
+}
+
+/// Going back in a conversation makes omp go on in a new file and leave the old one as it was. All of them are one
+/// conversation: the one that is open stands for it, else the one with the newest message. The others are its `versions`.
+fn gather(all: &mut [Value], open: &[String]) {
+    fn top(up: &HashMap<String, String>, id: &str) -> String {
+        let mut at = id;
+        while let Some(next) = up.get(at) {
+            at = next;
+        }
+        at.into()
+    }
+    // A file that is gone still holds together those that came from it.
+    let mut up = HashMap::new();
+    for s in all.iter() {
+        for kin in s["kin"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let (a, b) = (top(&up, s["id"].as_str().unwrap_or_default()), top(&up, kin));
+            if a != b {
+                up.insert(a, b);
+            }
+        }
+    }
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, s) in all.iter_mut().enumerate() {
+        // An agent's own session is never a row of the list.
+        s["hidden"] = (s["fork"] == "task").into();
+        if s["fork"] != "task" {
+            groups.entry(top(&up, s["id"].as_str().unwrap_or_default())).or_default().push(i);
+        }
+    }
+    for mut g in groups.into_values().filter(|g| g.len() > 1) {
+        let is_open = |s: &Value| open.iter().any(|p| s["path"] == p.as_str());
+        g.sort_by_key(|&i| std::cmp::Reverse((is_open(&all[i]), all[i]["last"].as_u64(), all[i]["modified"].as_u64())));
+        let first = all[g[0]]["path"].clone();
+        let older: Vec<Value> = g[1..].iter().map(|&i| { let s = &all[i]; json!({ "path": s["path"], "id": s["id"], "last": s["last"], "said": s["said"] }) }).collect();
+        for &i in &g[1..] {
+            (all[i]["hidden"], all[i]["of"]) = (true.into(), first.clone());
+        }
+        all[g[0]]["versions"] = older.into();
+    }
+}
+
+/// The files of one conversation, whichever of them is asked for.
+pub fn versions(path: &str) -> Vec<String> {
+    let all = list(&[]);
+    let all = all.as_array().into_iter().flatten();
+    let first = all.clone().find(|s| s["path"] == path).map_or(json!(path), |s| s.get("of").unwrap_or(&s["path"]).clone());
+    let mut out: Vec<String> = all.filter(|s| s["path"] == first || s["of"] == first).filter_map(|s| s["path"].as_str().map(String::from)).collect();
+    if !out.iter().any(|p| p == path) {
+        out.push(path.into());
+    }
+    out
 }
 
 fn millis(t: SystemTime) -> u128 {
@@ -76,10 +130,38 @@ fn describe(path: &Path, modified: u128, size: u64) -> Option<Value> {
         return None;
     }
     let first: String = first.unwrap_or_default().trim().chars().take(200).collect();
+    let (last, said) = end(path, size).unwrap_or_default();
+    // These are made by going back, not by asking for a copy.
+    let back = matches!(header["forkTrigger"].as_str(), Some("rewind" | "edit" | "retry"));
+    let parent = Path::new(header["parentSession"].as_str().unwrap_or_default()).file_stem().and_then(|n| n.to_str()?.rsplit('_').next());
+    let kin: Vec<&str> = parent.into_iter().chain(header["branchOf"].as_str()).filter(|_| back).collect();
     Some(json!({
         "path": path, "id": header["id"], "cwd": header["cwd"], "title": title, "first": first,
         "modified": modified as u64, "size": size, "fork": header.get("forkTrigger"),
+        "kin": kin, "last": last.unwrap_or(modified as u64), "said": said,
     }))
+}
+
+/// When the last message came, and the start of the last one from the user. The time of the file says less: only opening it changes that.
+fn end(path: &Path, size: u64) -> Option<(Option<u64>, String)> {
+    // shortcut: a last message further than this from the end counts by the time of its file.
+    const TAIL: u64 = 512 * 1024;
+    let mut file = fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(size.saturating_sub(TAIL))).ok()?;
+    let mut raw = Vec::new();
+    file.take(TAIL).read_to_end(&mut raw).ok()?;
+    let mut last = None;
+    for line in raw.rsplit(|b| *b == b'\n') {
+        let Ok(e) = serde_json::from_slice::<Value>(line) else { continue };
+        if e["type"] != "message" {
+            continue;
+        }
+        last = last.or(e["message"]["timestamp"].as_u64());
+        if e["message"]["role"] == "user" {
+            return Some((last, plain(&e["message"]["content"]).trim().lines().next().unwrap_or_default().chars().take(60).collect()));
+        }
+    }
+    Some((last, String::new()))
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -267,6 +349,36 @@ mod tests {
         assert_eq!(describe(&f, 0, 150_200).unwrap()["first"], "fix the login");
         std::fs::write(&f, setup).unwrap();
         assert!(describe(&f, 0, 150_100).is_none());
+        std::fs::remove_file(f).unwrap();
+    }
+
+    #[test]
+    fn versions_of_a_conversation_are_one_row() {
+        let s = |id: &str, fork: Option<&str>, kin: &[&str], last: u64| json!({ "path": id, "id": id, "fork": fork, "kin": kin, "last": last, "modified": 9, "said": "" });
+        let rows = |all: &[Value], open: &[&str]| {
+            let mut all = all.to_vec();
+            gather(&mut all, &open.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+            all.iter().filter(|s| s["hidden"] == false).map(|s| (s["id"].as_str().unwrap().to_string(), s["versions"].as_array().map_or(0, Vec::len))).collect::<Vec<_>>()
+        };
+        let row = |id: &str, n: usize| (id.to_string(), n);
+        // The newest message counts, also when the first file is gone and only its name joins the others.
+        let all = [s("a", None, &[], 5), s("b", Some("rewind"), &["a"], 4), s("c", Some("edit"), &["b", "a"], 8), s("copy", Some("fork"), &[], 3), s("agent", Some("task"), &[], 9)];
+        assert_eq!(rows(&all, &[]), [row("c", 2), row("copy", 0)]);
+        assert_eq!(rows(&[all[2].clone(), s("d", Some("rewind"), &["a"], 9)], &[]), [row("d", 1)]);
+        // The one at work stands for them, even when another has a newer message.
+        assert_eq!(rows(&all, &["b"]), [row("b", 2), row("copy", 0)]);
+        // One that went back but is alone is not lost.
+        assert_eq!(rows(&all[1..2], &[]), [row("b", 0)]);
+    }
+
+    #[test]
+    fn the_last_message_dates_a_session() {
+        let f = std::env::temp_dir().join(format!("omp-end-{}_x.jsonl", std::process::id()));
+        let say = |role: &str, at: u64, text: &str| json!({"type":"message","message":{"role":role,"timestamp":at,"content":text}}).to_string();
+        let head = json!({"type":"session","id":"s","cwd":"c","forkTrigger":"rewind","parentSession":"C:/x/2026_abc.jsonl","branchOf":"abc"}).to_string();
+        std::fs::write(&f, [head, say("user", 1, "go"), say("user", 2, "now this\nand more"), say("assistant", 3, "x"), json!({"type":"custom","data":"later"}).to_string()].join("\n")).unwrap();
+        let d = describe(&f, 99, std::fs::metadata(&f).unwrap().len()).unwrap();
+        assert_eq!((&d["last"], &d["said"], &d["kin"]), (&json!(3), &json!("now this"), &json!(["abc", "abc"])));
         std::fs::remove_file(f).unwrap();
     }
 

@@ -2,6 +2,15 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.1 (27 December 2026)
+
+- A conversation you went back in no longer disappears. "Edit from here" goes on in a new file, and the sidebar showed only the old one after a restart. Now each conversation is one row that opens its newest version, and "Earlier versions" in its menu lists the others.
+- Deleting a conversation says how many versions it has and puts all of them into the Recycle Bin.
+- The task omp writes for a helper stands folded in the same block as thoughts and other steps, no longer as loose text in the chat.
+- A thought you opened stays open while omp goes on, and shows its first line once.
+- When omp stops in the middle of a thought, it no longer says "Thinking" forever. A phone that lost its connection meanwhile no longer shows a message twice.
+- Long thoughts take less work to draw.
+
 ## 0.7.0 (27 December 2026)
 
 - New: `omp-desk-server` runs omp on a Linux server or VPS without a screen, controlled with commands: start, stop, restart, status, pair, phones, forget, logs, update, and a service that starts with the computer. The omp app on your phone or a browser connects to it. The guide is in the project under docs/server.md.

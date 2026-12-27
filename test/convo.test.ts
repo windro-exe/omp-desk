@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createStore } from 'solid-js/store'
-import { applyFrame, fromEntries, type Convo } from '../src/convo.ts'
+import { applyFrame, cutOff, fromEntries, stillLive, type Convo } from '../src/convo.ts'
 
 const start = () => createStore<Convo>({ items: [], tools: {} })
 const stream = (set: any, event: object) =>
@@ -56,4 +56,15 @@ test('tool runs move from running to done and keep their intent', () => {
 test('hidden custom messages stay hidden', () => {
 	const c = fromEntries([{ type: 'custom_message', id: 'a', customType: 'x', content: 'secret', display: false }])
 	assert.equal(c.items.length, 0)
+})
+
+test('a thought ends with omp, and is not there twice after the line was down', () => {
+	const [s, set] = start()
+	applyFrame(set, { type: 'message_start', messageId: 'm1', message: { role: 'assistant', content: [], timestamp: 5 } })
+	stream(set, { type: 'thinking_delta', contentIndex: 0, delta: 'hm' })
+	applyFrame(set, { type: 'tool_execution_start', toolCallId: 't' })
+	const saved = (timestamp: number) => fromEntries([{ type: 'message', id: 'e', message: { role: 'assistant', content: 'Done', timestamp } }] as any).items
+	assert.deepEqual([stillLive(s.items, saved(5)).length, stillLive(s.items, saved(6)).length], [0, 1])
+	cutOff(set)
+	assert.ok(!(s.items[0] as any).live && !s.tools.t)
 })
