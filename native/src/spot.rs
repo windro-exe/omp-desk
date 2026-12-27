@@ -48,6 +48,17 @@ fn site(text: &str) -> Spot {
     Spot::Site(full.replacen("0.0.0.0", "localhost", 1).trim_end_matches(['.', ',', ';', ':']).into())
 }
 
+re!(WEB, "^(?:https?://[^☐\"'`<>]+|(?:[a-z0-9-]+\\.)+(?:com|org|net|io|dev|ai|app|co|gg|xyz|tech|edu|gov)(?::\\d{2,5})?(?:[/?#][^☐\"'`<>]*)?)$");
+/// The address of a website that was written as code. A bare one only with an ending that files and code seldom have; `com.example.app` is a program.
+pub fn web_in(text: &str) -> Option<String> {
+    let t = trim(text);
+    let program = ["com.", "org.", "net.", "io.", "dev."].iter().any(|p| t.starts_with(p));
+    if !WEB.is_match(t) || program || SITE.find(t).is_some_and(|m| m.as_str() == t) {
+        return None;
+    }
+    Some(if t.starts_with("http") { t.into() } else { format!("https://{t}") })
+}
+
 /// A whole piece of code in a sentence.
 pub fn spot_in(text: &str) -> Option<Spot> {
     let t = trim(text);
@@ -111,6 +122,15 @@ mod tests {
                 }
             })
         });
+    }
+    #[test]
+    fn websites_written_as_code() {
+        for (t, url) in [("example.com", "https://example.com"), ("docs.example.dev/a?b=1", "https://docs.example.dev/a?b=1"), ("http://example.org:81/x", "http://example.org:81/x")] {
+            assert_eq!(web_in(t).as_deref(), Some(url));
+        }
+        for t in ["main.rs", "src/app.ts", "com.example.app", "console.info", "localhost:3000", "http://localhost:3000", "me@example.com", "example.com and more", "javascript:x.com"] {
+            assert_eq!(web_in(t), None, "{t}");
+        }
     }
     #[test]
     fn places_in_a_line() {

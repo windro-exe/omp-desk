@@ -733,6 +733,7 @@ details.fold { padding-left: 6px; }
 .md-block + .md-block:has(> :is(h1, h2, h3)) { margin-top: 1.35em; }
 .md a { color: var(--mdLink); text-decoration: underline; text-decoration-color: color-mix(in oklab, transparent, var(--mdLink) 40%); text-underline-offset: 3px; cursor: pointer; }
 .md a:hover { text-decoration-color: currentColor; }
+.md a code { color: inherit; }
 /* What a click can open. */
 ::highlight(name) { text-decoration: underline 1px; text-underline-offset: 3px; }
 ::highlight(line) { background: color-mix(in oklab, transparent, var(--accent) 28%); }

@@ -30,6 +30,37 @@ pub struct Part {
     pub kind: Kind,
 }
 
+crate::read::re!(ADDRESS, "https?://[^\\s<>\"`]+");
+/// Addresses that stand in the text as they are become links, without the signs of the sentence round them.
+fn linked(runs: Vec<Run>) -> Vec<Run> {
+    let mut out = vec![];
+    for r in runs {
+        if r.code || r.link.is_some() {
+            out.push(r);
+            continue;
+        }
+        let mut from = 0;
+        for m in ADDRESS.find_iter(&r.text) {
+            let mut url = m.as_str();
+            while let Some(c) = url.chars().last().filter(|c| "?!.,:;*_~'\"".contains(*c) || (*c == ')' && url.matches(')').count() > url.matches('(').count())) {
+                url = &url[..url.len() - c.len_utf8()];
+            }
+            if url.ends_with('/') && url.matches('/').count() == 2 {
+                continue;
+            }
+            if m.start() > from {
+                out.push(Run { text: r.text[from..m.start()].into(), ..r.clone() });
+            }
+            out.push(Run { text: url.into(), link: Some(url.into()), ..r.clone() });
+            from = m.start() + url.len();
+        }
+        if from < r.text.len() {
+            out.push(Run { text: r.text[from..].into(), ..r });
+        }
+    }
+    out
+}
+
 pub fn parts(text: &str) -> Vec<Part> {
     let mut out: Vec<Part> = vec![];
     let mut lists: Vec<Option<u64>> = vec![];
@@ -47,7 +78,7 @@ pub fn parts(text: &str) -> Vec<Part> {
     macro_rules! flush {
         () => {
             if !runs.is_empty() {
-                put!(Kind::Text(std::mem::take(&mut runs)))
+                put!(Kind::Text(linked(std::mem::take(&mut runs))))
             }
         };
     }
@@ -64,7 +95,12 @@ pub fn parts(text: &str) -> Vec<Part> {
                 Some((_, body)) => *body += &t,
                 None => say(&t, false),
             },
-            Event::Code(t) => say(&t, true),
+            Event::Code(t) => {
+                say(&t, true);
+                if let Some(r) = runs.last_mut().filter(|r| r.link.is_none()) {
+                    r.link = crate::spot::web_in(&t);
+                }
+            }
             // Replies are untrusted text: raw HTML is shown, not run.
             Event::Html(t) | Event::InlineHtml(t) => say(&t, false),
             Event::SoftBreak => say(" ", false),
@@ -103,14 +139,14 @@ pub fn parts(text: &str) -> Vec<Part> {
                 TagEnd::Paragraph | TagEnd::Item | TagEnd::HtmlBlock => flush!(),
                 TagEnd::List(_) => drop(lists.pop()),
                 TagEnd::BlockQuote(_) => quote -= 1,
-                TagEnd::Heading(l) => put!(Kind::Head(match l { HeadingLevel::H1 => 1, HeadingLevel::H2 => 2, _ => 3 }, std::mem::take(&mut runs))),
+                TagEnd::Heading(l) => put!(Kind::Head(match l { HeadingLevel::H1 => 1, HeadingLevel::H2 => 2, _ => 3 }, linked(std::mem::take(&mut runs)))),
                 TagEnd::CodeBlock => {
                     if let Some((lang, body)) = code.take() {
                         put!(Kind::Code(lang, body.trim_end_matches('\n').into()));
                     }
                 }
                 TagEnd::TableCell => {
-                    let cell = std::mem::take(&mut runs);
+                    let cell = linked(std::mem::take(&mut runs));
                     table.last_mut().into_iter().for_each(|r| r.push(cell.clone()));
                 }
                 TagEnd::Table => put!(Kind::Table(std::mem::take(&mut table))),
@@ -284,6 +320,11 @@ mod tests {
             (0, None, false, "rs:fn x"), (0, None, false, "a|b/1|2"), (0, None, false, "-"), (0, None, true, "q"), (0, None, false, "<b>raw</b>"), (0, None, false, ":still open")];
         assert_eq!(flat, want.map(|(a, b, c, d)| (a, b, c, d.to_string())).to_vec());
         let Kind::Text(r) = &got[1].kind else { panic!() };
+        let Kind::Text(site) = &parts("See `example.com` or [`example.com`](f)")[0].kind else { panic!() };
+        assert_eq!(site.iter().filter_map(|r| r.link.as_deref()).collect::<Vec<_>>(), ["https://example.com", "f"]);
+        let Kind::Text(bare) = &parts("A (https://example.com/a_b_(c)), **http://example.org.** and https:// or `https:`")[0].kind else { panic!() };
+        assert_eq!(bare.iter().filter_map(|r| r.link.as_deref()).collect::<Vec<_>>(), ["https://example.com/a_b_(c)", "http://example.org"]);
+        assert_eq!(bare.iter().map(|r| r.text.as_str()).collect::<String>(), "A (https://example.com/a_b_(c)), http://example.org. and https:// or https:");
         assert!(r.iter().any(|r| r.bold && r.text == "b") && r.iter().any(|r| r.link.as_deref() == Some("e")));
     }
     #[test]

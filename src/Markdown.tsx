@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import { marked, type Token } from 'marked'
 import { createMemo, Index } from 'solid-js'
-import { command, spotIn } from './spot'
+import { command, spotIn, webIn } from './spot'
 import { act, ask, isDesktop } from './store'
 import { copyText } from './ui'
 
@@ -20,6 +20,9 @@ export const languageOf = (path = '') => {
 
 marked.use({
 	gfm: true,
+	walkTokens: t => {
+		if (t.type === 'link') for (const c of t.tokens ?? []) if (c.type === 'codespan') Object.assign(c, { linked: true })
+	},
 	renderer: {
 		code({ text, lang }) {
 			const name = lang?.split(/\s/)[0] ?? ''
@@ -28,7 +31,9 @@ marked.use({
 			return `<figure class="code"><figcaption><span>${escape(name || 'text')}</span>${runs ? '<button type="button" data-run>Run in terminal</button>' : ''}<button type="button" data-copy>Copy</button></figcaption><pre><code>${highlight(text, name)}</code></pre></figure>`
 		},
 		// Reachable from the keyboard when it names something.
-		codespan({ text }) {
+		codespan(t) {
+			const { text } = t, web = 'linked' in t ? undefined : webIn(text)
+			if (web) return `<a href="${escape(web)}"><code>${escape(text)}</code></a>`
 			const spot = spotIn(text)
 			return `<code${spot && (spot.kind !== 'path' || /[\\/]|\.\w{1,5}$/.test(spot.name)) ? ' tabindex="0"' : ''}>${escape(text)}</code>`
 		},

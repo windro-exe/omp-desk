@@ -224,7 +224,7 @@ test('a model for a job leaves the session on its own model', async () => {
 })
 
 test('text is read for the files, addresses and commands it names', async () => {
-	const { command, pathIn, spotAt, spotIn } = await vite.ssrLoadModule('/src/spot.ts') as typeof import('../src/spot')
+	const { command, pathIn, spotAt, spotIn, webIn } = await vite.ssrLoadModule('/src/spot.ts') as typeof import('../src/spot')
 	assert.deepEqual(pathIn('src/app.ts:42:7'), { kind: 'path', name: 'src/app.ts', line: 42 })
 	assert.deepEqual(pathIn('C:\\a b\\x.ts(12,5)'), { kind: 'path', name: 'C:\\a b\\x.ts', line: 12 })
 	assert.deepEqual(pathIn('src/app.ts#L9-L12'), { kind: 'path', name: 'src/app.ts', line: 9 })
@@ -232,6 +232,8 @@ test('text is read for the files, addresses and commands it names', async () => 
 	for (const none of ['..', '42', 'a\nb', 'https://example.com/a.ts', 'Array<string>']) assert.equal(pathIn(none), undefined, none)
 	assert.deepEqual(spotIn('python hello_world.py'), { kind: 'command', command: 'python hello_world.py' })
 	assert.deepEqual(spotIn('localhost:3000'), { kind: 'site', url: 'http://localhost:3000' })
+	assert.deepEqual(['example.com', 'docs.example.dev/a?b=1', 'http://example.org:81/x'].map(webIn), ['https://example.com', 'https://docs.example.dev/a?b=1', 'http://example.org:81/x'])
+	for (const none of ['main.rs', 'src/app.ts', 'com.example.app', 'console.info', 'localhost:3000', 'http://localhost:3000', 'me@example.com', 'example.com and more', 'javascript:x.com']) assert.equal(webIn(none), undefined, none)
 	assert.equal(command('npm test\nrm -rf x'), undefined)
 	assert.equal(command('npm test \u202e gnp'), undefined)
 	const at = (line: string, on: string) => spotAt(line, line.indexOf(on) + 1)?.spot

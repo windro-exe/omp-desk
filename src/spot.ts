@@ -22,6 +22,14 @@ export const command = (text: string) => {
 
 const site = (text: string): Spot => ({ kind: 'site', url: (/^http/i.test(text) ? text : `http://${text}`).replace('0.0.0.0', 'localhost').replace(/[.,;:]+$/, '') })
 
+const WEB = /^(?:https?:\/\/[^\s"'`<>]+|(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|app|co|gg|xyz|tech|edu|gov)(?::\d{2,5})?(?:[\/?#][^\s"'`<>]*)?)$/
+/** The address of a website that was written as code. A bare one only with an ending that files and code seldom have; `com.example.app` is a program. */
+export function webIn(text: string): string | undefined {
+	const t = text.trim()
+	if (!WEB.test(t) || /^(?:com|org|net|io|dev)\./.test(t) || t.match(SITE)?.[0] === t) return
+	return t.startsWith('http') ? t : `https://${t}`
+}
+
 /** A whole piece of code in a sentence. */
 export function spotIn(text: string): Spot | undefined {
 	const t = text.trim()
