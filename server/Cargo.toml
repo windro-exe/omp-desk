@@ -1,0 +1,28 @@
+[package]
+name = "omp-desk-server"
+version = "0.7.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+crypto_secretbox = "0.1"
+futures-util = "0.3"
+getrandom = "0.3"
+include_dir = "0.7"
+qrcodegen = "1.8"
+rsa = { version = "0.9", default-features = false }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = { version = "0.10", features = ["oid"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+url = "2"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -171,9 +171,18 @@ fn dotted(p: &Painter, at: Pos2, rows: &[&str], gap: f32, size: f32, color: Colo
         }
     }
 }
+pub const TICK: &[&str] = &["00001", "00010", "10100", "01000"];
+pub const CROSS: &[&str] = &["1001", "0110", "0110", "1001"];
+pub const ASKS: &[&str] = &["0110", "1001", "0010", "0100", "0000", "0100"];
+pub const PI: &[&str] = &["1111111", "0100100", "0100100", "0100100", "0100110"];
+/// Something to look out for, round `mid`.
+pub fn mind(p: &Painter, mid: Pos2, color: Color32) {
+    let rows = ["1", "1", "1", "0", "1"];
+    dotted(p, mid - vec2(1.0, 5.0) * 1.6, &rows, 3.2, 1.5, color);
+}
 /// Passed or failed, round `mid`.
 pub fn tick(p: &Painter, mid: Pos2, good: bool, color: Color32) {
-    let rows: &[&str] = if good { &["00001", "00010", "10100", "01000"] } else { &["1001", "0110", "0110", "1001"] };
+    let rows = if good { TICK } else { CROSS };
     dotted(p, mid - vec2(rows[0].len() as f32, rows.len() as f32) * 1.4, rows, 2.8, 1.3, color);
 }
 /// What kind of work a step was, in dots. While it goes on, `t` lets them swell one after the other.
@@ -196,7 +205,7 @@ pub fn work(p: &Painter, mid: Pos2, name: &str, color: Color32, t: Option<f32>) 
 }
 /// omp's mark in dots: it waits for your answer.
 pub fn pi_dots(p: &Painter, at: Pos2, color: Color32) {
-    dotted(p, at, &["1111111", "0100100", "0100100", "0100100", "0100110"], 3.4, 1.35, color);
+    dotted(p, at, PI, 3.4, 1.35, color);
 }
 
 #[cfg(test)]

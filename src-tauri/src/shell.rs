@@ -9,6 +9,9 @@ pub struct Asset {
     pub bytes: Vec<u8>,
 }
 impl App {
+    pub fn listen(&self) -> std::net::IpAddr {
+        std::net::Ipv4Addr::UNSPECIFIED.into()
+    }
     pub fn focused(&self) -> bool {
         self.0.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false)
     }
@@ -18,8 +21,8 @@ impl App {
     pub fn idle(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
-    pub fn notify(&self, title: &str, body: &str, _tab: &str) {
-        let _ = self.0.notification().builder().title(title).body(body).show();
+    pub fn notify(&self, a: &crate::host::Alert, _tab: &str, _answer: impl Fn(String) + Send + 'static) {
+        let _ = self.0.notification().builder().title(&a.title).body(&a.body).show();
     }
     pub fn hold(&self, _omp: &tokio::process::Child) {}
     #[allow(dead_code)]

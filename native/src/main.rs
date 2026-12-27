@@ -56,8 +56,12 @@ mod log;
 mod notes;
 #[path = "../../src-tauri/src/open.rs"]
 mod open;
+#[path = "../../src-tauri/src/page.rs"]
+mod page;
 #[path = "../../src-tauri/src/plugins.rs"]
 mod plugins;
+#[path = "../../src-tauri/src/release.rs"]
+mod release;
 #[path = "../../src-tauri/src/services.rs"]
 mod services;
 #[path = "../../src-tauri/src/sessions.rs"]
@@ -990,8 +994,12 @@ fn toasts(ui: &mut Ui, kit: &mut Kit, d: &Desk, window: Rect) {
         let r = Rect::from_min_size(pos2(window.max.x - g.size().x - 76.0, y - g.size().y - 24.0), g.size() + vec2(56.0, 24.0));
         p.add(epaint::Shadow { offset: [0, 10], blur: 34, spread: 0, color: Color32::from_black_alpha(110) }.as_shape(r, 14.0));
         p.rect_filled(r, 14.0, look.lift2);
-        let (icon, c) = match t.level { Level::Error => ("circle-alert", look.bad), Level::Warning => ("triangle-alert", look.warn), _ => ("check", look.good) };
-        art::icon(&p, icon, pos2(r.min.x + 22.0, r.min.y + 22.0), 15.0, c);
+        let at = pos2(r.min.x + 22.0, r.min.y + 22.5);
+        match t.level {
+            Level::Error => art::tick(&p, at, false, look.bad),
+            Level::Warning => art::mind(&p, at, look.warn),
+            _ => art::tick(&p, at, true, look.good),
+        }
         p.galley(r.min + vec2(40.0, 12.0), g, look.fg);
         y = r.min.y - 8.0;
         if !t.to.is_empty() && press(ui, r, ("toast", t.id), &t.text).clicked() {

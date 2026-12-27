@@ -17,3 +17,25 @@ jobs:
         working-directory: native
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: native/target/release/omp-desk-native.exe, retention-days: 3, if-no-files-found: error }
+  # The server for Linux. It stands on nothing of the system it runs on, so one file does for every distribution.
+  linux:
+    strategy:
+      matrix:
+        include:
+          - { on: ubuntu-latest, target: x86_64-unknown-linux-musl, name: omp-desk-server-linux-x64 }
+          - { on: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: omp-desk-server-linux-arm64 }
+    runs-on: ${{ matrix.on }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npx vite build
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --locked --target ${{ matrix.target }}
+        working-directory: server
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+        working-directory: server
+      - run: mv server/target/${{ matrix.target }}/release/omp-desk-server ${{ matrix.name }} && ./${{ matrix.name }} --version
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.name }}", path: "${{ matrix.name }}", retention-days: 3, if-no-files-found: error }

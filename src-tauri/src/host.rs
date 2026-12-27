@@ -55,6 +55,9 @@ struct Tab {
     /// How its last answer ended, when that was not the usual way: with an error, or stopped by you.
     cut: Option<Result<(), String>>,
     title: Option<String>,
+    /// When it set to work, and the start of what it said last.
+    began: Option<std::time::Instant>,
+    said: String,
     /// Dialogs waiting for an answer, replayed to clients that connect later.
     asks: BTreeMap<String, Value>,
     /// Latest status and widget frames by key, replayed likewise.
@@ -82,11 +85,17 @@ struct Phone {
     seen: u64,
 }
 /// Something you should know of, whether or not you are at the computer.
-#[derive(Clone)]
-struct Alert {
-    kind: &'static str,
-    title: String,
-    body: String,
+#[derive(Clone, Default)]
+pub struct Alert {
+    pub kind: &'static str,
+    pub title: String,
+    pub body: String,
+    /// The folder it is in, and how long it took.
+    pub about: String,
+    /// What the notification on this computer offers: the words on a button, and the answer it gives.
+    pub offers: Vec<(String, String)>,
+    /// What omp said at the end, for this computer: a phone may show its messages to anyone while it is locked.
+    pub said: String,
     /// The question it is about, and the answer that lets this one call through.
     ask: Option<String>,
     yes: Option<String>,
@@ -113,6 +122,47 @@ fn clean(text: &str) -> String {
     }
     out.trim().into()
 }
+/// The start of an answer as plain words, for the few lines a notification has.
+fn gist(text: &str) -> String {
+    let mut out = String::new();
+    let mut code = false;
+    for l in text.lines().map(str::trim) {
+        if l.starts_with("```") {
+            code = !code;
+            continue;
+        }
+        let l = l.trim_start_matches(['#', '>', '*', '-', ' ']).replace("**", "").replace('`', "");
+        if code || l.is_empty() || l.starts_with('|') {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&l);
+    }
+    if out.chars().count() > 160 { out.chars().take(159).chain(['…']).collect() } else { out }
+}
+fn took(d: Duration) -> String {
+    match d.as_secs() {
+        s @ 0..60 => format!("{s} s"),
+        s @ 60..3600 => format!("{} min", s / 60),
+        s => format!("{} h {} min", s / 3600, s / 60 % 60),
+    }
+}
+/// Answers for the buttons of a notification. A call can only be let through where all of it shows: Windows cuts off
+/// what goes beyond three lines.
+fn offers(ask: &Value, a: &Alert) -> Vec<(String, String)> {
+    let lines: usize = a.body.lines().map(|l| l.chars().count().div_ceil(36).max(1)).sum();
+    if lines > 3 {
+        return vec![];
+    }
+    if let (Some(yes), Some(no)) = (&a.yes, &a.no) {
+        return vec![("Approve once".into(), yes.clone()), ("Deny".into(), no.clone())];
+    }
+    let all: Vec<&str> = ask["options"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let short = ask["method"] == "select" && ask["approval"] != true && ask["planFilePath"].is_null() && ask["options"].as_array().is_some_and(|o| o.len() == all.len());
+    if short && (1..=3).contains(&all.len()) && all.iter().all(|o| o.chars().count() <= 24) { all.iter().map(|o| (o.to_string(), o.to_string())).collect() } else { vec![] }
+}
 fn alert_of(name: &str, ask: &Value) -> Alert {
     let text = clean(ask["title"].as_str().unwrap_or_default());
     // Only for one call, and only when a phone shows all of what would run.
@@ -120,7 +170,9 @@ fn alert_of(name: &str, ask: &Value) -> Alert {
     let find = |names: &[&str]| ask["options"].as_array().filter(|_| whole)?.iter().filter_map(Value::as_str).find(|o| names.contains(&o.to_ascii_lowercase().as_str())).map(String::from);
     let (yes, no) = (find(&["approve", "approve once", "approve file"]), find(&["deny", "reject"]));
     let body = if text.is_empty() { "Needs your answer".into() } else { text.chars().take(600).collect() };
-    Alert { kind: "ask", title: name.into(), body, ask: ask["id"].as_str().map(String::from), yes, no }
+    let mut a = Alert { kind: "ask", title: name.into(), body, ask: ask["id"].as_str().map(String::from), yes, no, ..Default::default() };
+    a.offers = offers(ask, &a);
+    a
 }
 
 pub struct Host {
@@ -384,7 +436,7 @@ impl Host {
             self.drop_phones();
         }
         if on {
-            let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port())))
+            let listener = TcpListener::bind(SocketAddr::new(self.app.listen(), port()))
                 .await
                 .map_err(|_| format!("Something else on this computer already uses port {}. Is another omp desk open?", port()))?;
             let server = axum::serve(listener, self.router(true)).into_future();
@@ -414,14 +466,16 @@ impl Host {
         };
         let lan = ip("192.0.2.1:9");
         let tail = ip("100.100.100.100:9").filter(|ip| Some(ip) != lan.as_ref());
-        let near = |ip: std::net::IpAddr| format!("http://{ip}:{}", port());
+        let near = |ip: std::net::IpAddr| format!("http://{}", SocketAddr::new(ip, port()));
+        // A server may be told to listen at one address alone.
+        let only = Some(self.app.listen()).filter(|ip| !ip.is_unspecified());
         let link = |name: &str, at: String| {
             let mut v = code(&format!("{at}/#k={key}"));
             v["name"] = name.into();
             v
         };
         let links: Vec<Value> = if on {
-            [address.clone().map(|a| link("Your address", a)), lan.map(|ip| link("Same Wi-Fi", near(ip))), tail.map(|ip| link("Tailscale", near(ip)))].into_iter().flatten().collect()
+            [address.clone().map(|a| link("Your address", a)), only.map(|ip| link(if ip.is_loopback() { "On the server" } else { "This address" }, near(ip))), lan.filter(|_| only.is_none()).map(|ip| link("Same Wi-Fi", near(ip))), tail.filter(|_| only.is_none()).map(|ip| link("Tailscale", near(ip)))].into_iter().flatten().collect()
         } else {
             vec![]
         };
@@ -524,7 +578,13 @@ impl Host {
             return;
         }
         if !self.app.looking(tab) {
-            self.app.notify(&a.title, &a.body.lines().take(3).collect::<Vec<_>>().join("\n"), tab);
+            let (host, at, ask) = (self.clone(), tab.to_string(), a.ask.clone());
+            self.app.notify(&a, tab, move |value| {
+                let frame = json!({ "type": "extension_ui_response", "id": ask, "value": value });
+                if let Err(e) = host.send(0, &at, frame) {
+                    host.app.notify(&Alert { kind: "error", title: "Your answer came too late".into(), body: e, ..Default::default() }, &at, |_| ());
+                }
+            });
         }
         let (host, tab, began) = (self.clone(), tab.to_string(), std::time::Instant::now());
         tokio::spawn(async move {
@@ -579,6 +639,15 @@ impl Host {
             // A named session is always a new one, even when omp is set to resume the last by itself.
             None => c.args(["--session-id", &new_session_id()]),
         };
+        #[cfg(target_os = "linux")]
+        {
+            unsafe extern "C" {
+                fn prctl(what: i32, signal: usize) -> i32;
+            }
+            // SAFETY: a plain call in the new process. However this app ends, the system then ends omp at once, and its
+            // work can go on later; left alone, it would write down that you stopped it.
+            unsafe { c.pre_exec(|| { prctl(1, 9); Ok(()) }) };
+        }
         let mut child = c
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -623,6 +692,8 @@ impl Host {
                 back: false,
                 cut: None,
                 title: None,
+                began: None,
+                said: String::new(),
                 asks: Default::default(),
                 chrome: Default::default(),
                 _open: open,
@@ -703,10 +774,17 @@ impl Host {
             match kind.as_str() {
                 "agent_start" => {
                     changed = !std::mem::replace(&mut t.busy, true);
+                    if changed {
+                        (t.began, t.said) = (Some(std::time::Instant::now()), String::new());
+                    }
                     t.back = false;
                     over = changed;
                 }
                 "message_end" if frame["message"]["role"] == "assistant" => {
+                    let text: Vec<&str> = frame["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect();
+                    if !text.is_empty() {
+                        t.said = gist(&text.join("\n"));
+                    }
                     t.cut = match frame["message"]["stopReason"].as_str() {
                         Some("error") => Some(Err(clean(frame["message"]["errorMessage"].as_str().unwrap_or("The request failed")))),
                         Some("aborted") => Some(Ok(())),
@@ -718,7 +796,7 @@ impl Host {
                     let cut = t.cut.take();
                     if std::mem::replace(&mut t.busy, false) {
                         changed = true;
-                        let of = |kind, body| Alert { kind, title: name(), body, ask: None, yes: None, no: None };
+                        let of = |kind, body| Alert { kind, title: name(), body, ..Default::default() };
                         if let Some(Err(why)) = &cut {
                             log::warn(format!("{}: omp stopped with an error: {}", in_log(tab), log::plain(why)));
                         }
@@ -757,7 +835,14 @@ impl Host {
         if over && !quiet {
             self.hush(tab);
         }
-        if let Some(a) = alert.filter(|_| !quiet) {
+        if let Some(mut a) = alert.filter(|_| !quiet) {
+            if let Some(t) = self.tabs.lock().unwrap().get(tab) {
+                a.about = Path::new(&t.cwd).file_name().map_or(t.cwd.clone(), |n| n.to_string_lossy().into());
+                if let Some(d) = t.began.filter(|_| a.kind != "ask") {
+                    a.about += &format!(" · {}", took(d.elapsed()));
+                }
+                a.said = t.said.clone();
+            }
             self.alert(tab, a);
         }
         if changed {
@@ -849,7 +934,7 @@ impl Host {
         Ok(match op {
             "hello" => json!({
                 "tabs": self.tabs_json(), "home": std::env::home_dir(), "omp": omp(),
-                "name": std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok(),
+                "name": std::env::var("COMPUTERNAME").ok().or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|n| n.trim().into())),
                 "sep": std::path::MAIN_SEPARATOR_STR, "explorer": open::explorer().map(|e| e.0), "themes": user_themes(),
             }),
             "sessions" => blocking(|| Ok(sessions::list())).await?,
@@ -1467,6 +1552,23 @@ mod tests {
         assert_eq!((a.body.as_str(), a.yes.as_deref(), a.no.as_deref()), ("Run\nnpm test", Some("Approve once"), Some("Deny")));
         assert!(alert_of("x", &ask(&"rm ".repeat(200))).yes.is_none());
         assert!(alert_of("x", &json!({ "id": "b", "title": "Which one?", "options": ["Approve"] })).yes.is_none());
+    }
+
+    #[test]
+    fn a_notification_offers_only_what_it_shows_whole() {
+        let run = |cmd: &str| alert_of("x", &json!({ "id": "a", "approval": true, "title": cmd, "options": ["Always approve", "Approve once", "Deny"] })).offers;
+        assert_eq!(run("Run\nnpm test"), [("Approve once".into(), "Approve once".into()), ("Deny".into(), "Deny".into())]);
+        assert!(run(&format!("Run\nnpm test{} && rm -r x", " -v".repeat(30))).is_empty());
+        let ask = |o: Value| alert_of("x", &json!({ "id": "b", "method": "select", "title": "Which one?", "options": o })).offers.len();
+        assert_eq!((ask(json!(["Main", "Next"])), ask(json!(["1", "2", "3", "4"])), ask(json!(["Main", { "label": "Next" }]))), (2, 0, 0));
+        assert!(alert_of("x", &json!({ "id": "c", "method": "select", "approval": true, "title": "Run x", "options": ["Always approve"] })).offers.is_empty());
+    }
+
+    #[test]
+    fn an_answer_is_cut_to_its_start() {
+        assert_eq!(gist("## Done\n\n- **It** works in `a.ts`\n```sh\nrm x\n```\n| a | b |\nShall I commit?"), "Done It works in a.ts Shall I commit?");
+        assert_eq!(gist(&"é".repeat(500)).chars().count(), 160);
+        assert_eq!((took(Duration::from_secs(5)).as_str(), took(Duration::from_secs(3900)).as_str()), ("5 s", "1 h 5 min"));
     }
 
     #[test]
