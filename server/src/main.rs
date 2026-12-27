@@ -185,6 +185,10 @@ async fn serve(listen: IpAddr) -> Out<End> {
                 let (from, mut to) = s.into_split();
                 let mut line = String::new();
                 let _ = tokio::io::BufReader::new(from).read_line(&mut line).await;
+                // `until` only knocks.
+                if line.is_empty() {
+                    return;
+                }
                 let req: Value = serde_json::from_str(&line).unwrap_or_default();
                 let mut end = None;
                 let r = match req["op"].as_str() {

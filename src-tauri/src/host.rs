@@ -97,9 +97,9 @@ pub struct Alert {
     /// What omp said at the end, for this computer: a phone may show its messages to anyone while it is locked.
     pub said: String,
     /// The question it is about, and the answer that lets this one call through.
-    ask: Option<String>,
-    yes: Option<String>,
-    no: Option<String>,
+    pub ask: Option<String>,
+    pub yes: Option<String>,
+    pub no: Option<String>,
 }
 /// After this long without a key or the pointer moving, you are not at the computer.
 const AWAY: Duration = Duration::from_secs(120);
@@ -748,7 +748,8 @@ impl Host {
             let detail = tail.await.unwrap_or_default();
             ended.notify_one();
             let was_open = host.tabs.lock().unwrap().remove(&tab).is_some();
-            if was_open {
+            // This program cuts omp off itself when it leaves for an update.
+            if was_open && host.at_work.lock().unwrap().is_some() {
                 let last: Vec<String> = clean(&detail).lines().rev().take(5).map(log::plain).collect();
                 let said = if last.is_empty() { "It said nothing".into() } else { format!("Its last words: {}", last.into_iter().rev().collect::<Vec<_>>().join(" | ")) };
                 log::warn(format!("{}: omp ended by itself, code {}. {said}", in_log(&tab), code.map_or("none".into(), |c| c.to_string())));

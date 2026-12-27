@@ -62,9 +62,10 @@ pub fn install(listen: IpAddr) -> Out {
     println!("Installed. It runs now, and starts with this computer.");
     if !root() {
         // Without this, the services of a user end when they log out.
-        let stays = Command::new("loginctl").arg("enable-linger").output().is_ok_and(|o| o.status.success());
+        let user = std::env::var("USER").unwrap_or("<you>".into());
+        let stays = PathBuf::from("/var/lib/systemd/linger").join(&user).exists() || Command::new("loginctl").arg("enable-linger").output().is_ok_and(|o| o.status.success());
         if !stays {
-            println!("It will end when you log out, until an administrator runs: sudo loginctl enable-linger {}", std::env::var("USER").unwrap_or("<you>".into()));
+            println!("It will end when you log out, until an administrator runs: sudo loginctl enable-linger {user}");
         }
     }
     println!("A service does not see the keys you set in your shell, such as ANTHROPIC_API_KEY. Sign in to providers in omp itself.\nLet your phone or a browser in with: omp-desk-server pair");
