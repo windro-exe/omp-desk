@@ -2,6 +2,11 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.5
+
+- The arrow beside a project folds all of it, a session that is open too. One that waits for your answer stays on top. A new session opens its project again.
+- On the computer a session can be hidden: right-click it, or press its three dots. Hidden ones stand at the end of the list, are found by searching, and can be brought back.
+
 ## 0.7.4 (27 December 2026)
 
 - A new version shows up by itself within about five minutes while the app is open, and says so. On the computer it comes as a Windows notification when omp desk is not in front.

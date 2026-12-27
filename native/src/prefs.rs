@@ -27,6 +27,8 @@ pub struct Prefs {
     pub drawer_width: f32,
     pub pins: Vec<String>,
     pub closed_groups: Vec<String>,
+    /// Sessions put out of the list by hand, by id.
+    pub put_away: Vec<String>,
     pub keys: BTreeMap<String, String>,
     pub segments: Vec<String>,
     pub drafts: BTreeMap<String, String>,
@@ -43,7 +45,7 @@ impl Default for Prefs {
         let s = String::from;
         Self {
             theme: s(""), accent: s(""), sans: s(""), mono: s(""), size: 14.0, density: s("comfortable"), width: s("medium"), motion: s("full"), thinking: s("live"), tools: s("preview"),
-            enter_sends: true, predict: true, usage: s("first"), map3d: false, sidebar: true, sidebar_width: 292.0, drawer: s(""), drawer_width: 420.0, pins: vec![], closed_groups: vec![],
+            enter_sends: true, predict: true, usage: s("first"), map3d: false, sidebar: true, sidebar_width: 292.0, drawer: s(""), drawer_width: 420.0, pins: vec![], closed_groups: vec![], put_away: vec![],
             keys: BTreeMap::new(), segments: ["model", "thinking", "context"].map(s).to_vec(), drafts: BTreeMap::new(), history: vec![], recent: vec![], ready: false, here: s(""),
         }
     }
@@ -69,7 +71,7 @@ impl Prefs {
     }
     /// Back to the looks it came with; what was typed and pinned stays.
     pub fn reset(&mut self) {
-        *self = Self { pins: std::mem::take(&mut self.pins), drafts: std::mem::take(&mut self.drafts), history: std::mem::take(&mut self.history), recent: std::mem::take(&mut self.recent), ready: self.ready, here: std::mem::take(&mut self.here), ..Self::default() };
+        *self = Self { pins: std::mem::take(&mut self.pins), put_away: std::mem::take(&mut self.put_away), drafts: std::mem::take(&mut self.drafts), history: std::mem::take(&mut self.history), recent: std::mem::take(&mut self.recent), ready: self.ready, here: std::mem::take(&mut self.here), ..Self::default() };
     }
     pub fn moving(&self) -> bool {
         // shortcut: `auto` counts as moving until the system's own setting is read, which the settings page will need.

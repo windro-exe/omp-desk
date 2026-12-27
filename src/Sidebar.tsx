@@ -192,8 +192,9 @@ export function Sidebar() {
 	/** The folder of the user is where sessions without a project run. */
 	const project = (cwd: string) => (state.home && samePath(cwd, state.home) ? 'No project' : nameOf(cwd))
 	const found = createMemo(() => rank(shown(), find(), s => `${s.title ?? ''} ${s.first} ${nameOf(s.cwd)}`).slice(0, 80))
-	const begin = (cwd: string) => (setSheet(false), setOverlay(''), act(newSession(cwd)))
-	const toggle = (cwd: string) => (setPref('closedGroups', prefs.closedGroups.includes(cwd) ? prefs.closedGroups.filter(x => x !== cwd) : [...prefs.closedGroups, cwd]), wake(700))
+	const isClosed = (cwd: string) => prefs.closedGroups.some(x => samePath(x, cwd))
+	const begin = (cwd: string) => (isClosed(cwd) && toggle(cwd), setSheet(false), setOverlay(''), act(newSession(cwd)))
+	const toggle = (cwd: string) => (setPref('closedGroups', isClosed(cwd) ? prefs.closedGroups.filter(x => !samePath(x, cwd)) : [...prefs.closedGroups, cwd]), wake(700))
 
 	onMount(() => {
 		let over = false
@@ -245,7 +246,7 @@ export function Sidebar() {
 					</Show>
 					<For each={folders()}>
 						{cwd => {
-							const closed = () => prefs.closedGroups.includes(cwd)
+							const closed = () => isClosed(cwd)
 							const mine = () => groups().get(cwd)?.saved ?? []
 							const tabs = () => groups().get(cwd)?.tabs ?? []
 							const max = () => limit()[cwd] ?? (rail() ? 3 : 5)
@@ -265,9 +266,11 @@ export function Sidebar() {
 										</button>
 										<IconButton icon="plus" size={14} label={`New session in ${project(cwd)}`} onClick={() => begin(cwd)} />
 									</h2>
-									<ul ref={el => flow(el, () => tabs().map(t => t.id).join())} class="lives"><For each={tabs()}>{t => <Live t={t} />}</For></ul>
+									{/* Without its name there is nothing to open a project with, so what runs in it stays. */}
+									<Show when={rail()}><ul class="lives"><For each={tabs()}>{t => <Live t={t} />}</For></ul></Show>
 									<div class="fold">
 										<div>
+											<Show when={!rail()}><ul ref={el => flow(el, () => tabs().map(t => t.id).join())} class="lives"><For each={tabs()}>{t => <Live t={t} />}</For></ul></Show>
 											<ul ref={el => flow(el, () => mine().slice(0, max()).map(s => s.path).join())}><For each={mine().slice(0, max())}>{s => <Row s={s} />}</For></ul>
 											<Show when={mine().length > max() && !rail()}>
 												<button type="button" class="older" onClick={() => setLimit({ ...limit(), [cwd]: max() + 20 })}>{mine().length - max()} older</button>

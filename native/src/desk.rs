@@ -57,8 +57,9 @@ pub struct Version {
     pub said: String,
 }
 impl Session {
-    pub fn pinned(&self, pins: &[String]) -> bool {
-        pins.contains(&self.id) || self.versions.iter().any(|v| pins.contains(&v.id))
+    /// Whether it is on a list of ids, the pinned or the hidden, now or as an earlier version.
+    pub fn among(&self, ids: &[String]) -> bool {
+        ids.contains(&self.id) || self.versions.iter().any(|v| ids.contains(&v.id))
     }
 }
 #[derive(Clone, Debug)]

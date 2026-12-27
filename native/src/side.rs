@@ -14,6 +14,8 @@ use std::collections::{HashMap, HashSet};
 pub struct Side {
     pub find: String,
     limit: HashMap<String, usize>,
+    /// The hidden sessions are listed too.
+    away: bool,
     /// Sessions that finished while you were looking at something else.
     pub done: HashSet<String>,
     /// The session under the pointer, by its file: the map shows where it lies.
@@ -73,7 +75,7 @@ fn groups<'a>(d: &'a Desk) -> Vec<Group<'a>> {
     for s in d.sessions.iter().filter(|s| !s.hidden) {
         match open.iter().find(|t| t.path.as_ref() == Some(&s.path)) {
             Some(t) => drop(at(&mut out, &t.cwd)),
-            None if s.pinned(&d.prefs.pins) => {}
+            None if s.among(&d.prefs.pins) || s.among(&d.prefs.put_away) => {}
             None => at(&mut out, &s.cwd).saved.push(s),
         }
     }
@@ -211,7 +213,7 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
             return;
         }
         open.iter().filter(|t| !t.asks.is_empty()).for_each(|t| plates.live(ui, kit, d, t, front, s.done.contains(&t.id), w));
-        let pinned: Vec<&Session> = d.sessions.iter().filter(|x| x.pinned(&d.prefs.pins) && !x.hidden && !open.iter().any(|t| t.path.as_ref() == Some(&x.path))).collect();
+        let pinned: Vec<&Session> = d.sessions.iter().filter(|x| x.among(&d.prefs.pins) && !x.among(&d.prefs.put_away) && !x.hidden && !open.iter().any(|t| t.path.as_ref() == Some(&x.path))).collect();
         if !pinned.is_empty() {
             let (_, r) = ui.allocate_space(vec2(w, 18.0 + 32.0));
             if !rail {
@@ -227,7 +229,7 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
             }
         }
         for g in groups(d) {
-            let closed = d.prefs.closed_groups.iter().any(|c| c == g.cwd);
+            let closed = d.prefs.closed_groups.iter().any(|c| same(c) == same(g.cwd));
             let name = if !d.home.is_empty() && same(g.cwd) == same(&d.home) { "No project" } else { name_of(g.cwd) };
             if !rail {
                 ui.add_space(18.0);
@@ -242,17 +244,17 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
                 if inside && ui.push_id(g.cwd, |ui| button(ui, kit, pos2(r.max.x - 18.0, r.center().y), 28.0, "plus", &format!("New session in {name}"))).inner.clicked() {
                     let cwd = g.cwd.to_string();
                     plates.chosen = Some(());
-                    kit.later(move |h, d, _| drop(h.new_session(d, &cwd)));
+                    kit.later(move |h, d, _| begin(h, d, &cwd));
                 }
                 let cwd = g.cwd.to_string();
                 let fold = move |_: &Hand, d: &mut Desk, _: &mut Kept| {
                     let l = &mut d.prefs.closed_groups;
-                    if l.contains(&cwd) { l.retain(|c| *c != cwd) } else { l.push(cwd) }
+                    if closed { l.retain(|c| same(c) != same(&cwd)) } else { l.push(cwd) }
                 };
                 if let Some(at) = kit.asked(ui, r) {
                     let cwd = || g.cwd.to_string();
                     let (a, b, c, e) = (cwd(), cwd(), cwd(), cwd());
-                    let mut list = vec![choice("plus", "New session here", move |h, d, _| drop(h.new_session(d, &a)))];
+                    let mut list = vec![choice("plus", "New session here", move |h, d, _| begin(h, d, &a))];
                     if name != "No project" {
                         list.push(choice("book-open", "Project instructions", move |_, _, k| (k.guide, k.go) = (Some(b), Some("settings"))));
                     }
@@ -272,7 +274,10 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
                 let (_, r) = ui.allocate_space(vec2(w, 8.0));
                 ui.painter().hline(r.x_range(), r.min.y, Stroke::new(1.0, look.hair));
             }
-            g.tabs.iter().for_each(|t| plates.live(ui, kit, d, t, front, s.done.contains(&t.id), w));
+            // Without its name there is nothing to open a project with, so what runs in it stays.
+            if !closed || rail {
+                g.tabs.iter().for_each(|t| plates.live(ui, kit, d, t, front, s.done.contains(&t.id), w));
+            }
             if closed {
                 continue;
             }
@@ -285,6 +290,22 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
                 if hit.clicked() {
                     s.limit.insert(g.cwd.into(), max + 20);
                 }
+            }
+        }
+        let away: Vec<&Session> = d.sessions.iter().filter(|x| !x.hidden && x.among(&d.prefs.put_away) && !open.iter().any(|t| t.path.as_ref() == Some(&x.path))).collect();
+        if !away.is_empty() && !rail {
+            ui.add_space(18.0);
+            let (_, r) = ui.allocate_space(vec2(w, 32.0));
+            let hit = press(ui, r, "away", "Hidden sessions");
+            let ink = if hit.hovered() { look.fg } else { look.ink3 };
+            art::icon(ui.painter(), "archive", pos2(r.min.x + 26.0, r.center().y), 16.0, ink);
+            let end = ui.painter().text(pos2(r.min.x + 52.0, r.center().y), Align2::LEFT_CENTER, format!("{} hidden", away.len()), sans(14.0), ink).max.x;
+            arrow(ui, pos2(end + 18.0, r.center().y), s.away, hit.id, look.ink3);
+            if hit.clicked() {
+                s.away = !s.away;
+            }
+            if s.away {
+                away.into_iter().for_each(|x| plates.saved(ui, kit, d, x, front, w));
             }
         }
         if d.sessions_loaded && d.sessions.iter().all(|s| s.hidden) && open.is_empty() && !rail {
@@ -315,6 +336,26 @@ pub fn side(ui: &mut Ui, kit: &mut Kit, d: &Desk, s: &mut Side, r: Rect, seen: &
     }
     go
 }
+/// Out of the list, and closed. While omp works in it, it stays in sight until you close it.
+fn put_away(h: &Hand, d: &mut Desk, id: String, path: &str) {
+    d.prefs.put_away.push(id);
+    let view = d.views.iter().find(|v| v.path.as_deref() == Some(path));
+    let tab = d.tabs.iter().find(|t| t.path.as_deref() == Some(path));
+    if view.is_some_and(View::busy) || tab.is_some_and(|t| t.busy || !t.asks.is_empty()) {
+        return d.toast("omp is still working in it. It leaves the list once you close it.", crate::Level::Info);
+    }
+    let (me, view, tab) = (h.clone(), view.map(|v| v.id.clone()), tab.map(|t| t.id.clone()));
+    match (view, tab) {
+        (Some(id), _) => h.run(async move { me.close_view(&id).await }),
+        (None, Some(id)) => h.run(async move { me.ask("close", json!({ "tab": id })).await.map(drop) }),
+        _ => {}
+    }
+}
+/// A new session, in a project that then stands open: it would be out of sight otherwise.
+fn begin(h: &Hand, d: &mut Desk, cwd: &str) {
+    d.prefs.closed_groups.retain(|c| same(c) != same(cwd));
+    h.new_session(d, cwd);
+}
 struct Row {
     over: Option<Rect>,
     rail: bool,
@@ -333,15 +374,22 @@ impl Row {
         kit.later(move |h, d, _| h.open_session(d, path.as_deref(), &cwd, tab.as_deref()));
     }
     fn menu(&self, ui: &Ui, kit: &mut Kit, d: &Desk, s: &Session, at: Pos2) {
-        let pinned = s.pinned(&d.prefs.pins);
+        let (pinned, away) = (s.among(&d.prefs.pins), s.among(&d.prefs.put_away));
         let id = s.id.clone();
         let ids: Vec<String> = std::iter::once(&s.id).chain(s.versions.iter().map(|v| &v.id)).cloned().collect();
+        let all = ids.clone();
         let mut list = vec![choice(if pinned { "pin-off" } else { "pin" }, if pinned { "Unpin" } else { "Pin" }, move |_, d, _| if pinned { d.prefs.pins.retain(|p| !ids.contains(p)) } else { d.prefs.pins.push(id) })];
         let v = d.views.iter().find(|v| v.path.as_ref() == Some(&s.path));
         if let Some(v) = v {
             let (id, name) = (v.id.clone(), session_title(s));
             list.push(choice("pencil", "Rename", move |_, _, k| k.naming = Some((id, name))));
         }
+        let (id, path) = (s.id.clone(), s.path.clone());
+        list.push(if away {
+            choice("eye", "Show in the list again", move |_, d, _| d.prefs.put_away.retain(|p| !all.contains(p)))
+        } else {
+            choice("archive", "Hide", move |h, d, _| put_away(h, d, id, &path))
+        });
         let from = list.len();
         // Two conversations need the room for both.
         if let Some(f) = d.now().filter(|f| f.path.as_ref() != Some(&s.path) && ui.ctx().content_rect().width() > 1120.0) {
@@ -555,5 +603,15 @@ mod tests {
         // One that waits for you stands on top and nowhere else.
         d.tabs[0].asks = vec![json!({})];
         assert_eq!(groups(&d).len(), 2);
+    }
+    #[test]
+    fn a_hidden_session_shows_only_while_it_is_open() {
+        let mut d = Desk::default();
+        d.sessions = vec![session("1", "C:/a"), session("2", "C:/a")];
+        d.sessions[0].versions = vec![crate::desk::Version { id: "0".into(), ..Default::default() }];
+        d.prefs.put_away = vec!["0".into(), "2".into()];
+        assert!(groups(&d).is_empty());
+        d.tabs = vec![tab("t", "C:/a", Some("2"))];
+        assert_eq!(groups(&d).iter().map(|g| (g.tabs.len(), g.saved.len())).collect::<Vec<_>>(), [(1, 0)]);
     }
 }
