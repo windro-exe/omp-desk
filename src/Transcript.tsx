@@ -83,20 +83,22 @@ function UserMessage(p: { v: View; item: Extract<Item, { k: 'user' }> }) {
 	)
 }
 
-function Thinking(p: { text: string; live: boolean }) {
+function Thinking(p: { text: string; live: boolean; only?: boolean }) {
 	const [touched, setTouched] = createSignal<boolean>()
 	const away = useContext(Away)
 	const self = createMemo<boolean>(was => prefs.thinking === 'open' || (prefs.thinking === 'live' && (p.live || (!!was && away()))))
-	const open = () => touched() ?? self()
+	// The line it is all of is its head. It stays open when more steps join it.
+	createEffect(() => p.only && setTouched(true))
+	const open = () => p.only || (touched() ?? self())
 	return (
 		<Show when={p.text.trim() || p.live}>
 			<section class="tool thinking" classList={{ live: p.live, open: open() }}>
-				<button type="button" class="tool-head" aria-expanded={open()} onClick={() => setTouched(!open())}>
+				<Show when={!p.only}><button type="button" class="tool-head" aria-expanded={open()} onClick={() => setTouched(!open())}>
 					<Work name="thought" live={p.live} />
 					<b>{p.live ? 'Thinking' : 'Thought'}</b>
 					<span class="what words"><Show when={!open() && !p.live}>{p.text.replace(/\*\*/g, '').trim().split('\n')[0].slice(0, 110)}</Show></span>
 					<Icon name="chevron-down" size={13} class="turn" />
-				</button>
+				</button></Show>
 				<Show when={open()}>
 					<Show when={p.live || (away() && prefs.thinking === 'live' && self())} fallback={<Markdown text={p.text} class="thought" />}><Thought text={p.text.replace(/\*\*/g, '')} live={p.live} /></Show>
 				</Show>
@@ -122,9 +124,9 @@ function AssistantMessage(p: { v: View; item: Extract<Item, { k: 'assistant' }>;
 					<Switch>
 						<Match when={isStep(b())}>
 							<Show when={run(i)}>{list => (
-								<Steps list={list()} v={p.v} card={s => (
-									<Show when={s().block.t === 'tool'} fallback={<Thinking text={(s().block as any).text} live={!!s().item.live && s().at === s().item.blocks.length - 1} />}>
-										<ToolCard within call={s().block as any} run={p.v.tools[(s().block as any).id]} live={busy(p.v) && s().item === p.v.items.findLast(x => x.k === 'assistant')} agents={p.v.agents} />
+								<Steps list={list()} v={p.v} card={(s, only) => (
+									<Show when={s().block.t === 'tool'} fallback={<Thinking only={only()} text={(s().block as any).text} live={!!s().item.live && s().at === s().item.blocks.length - 1} />}>
+										<ToolCard within only={only()} call={s().block as any} run={p.v.tools[(s().block as any).id]} live={busy(p.v) && s().item === p.v.items.findLast(x => x.k === 'assistant')} agents={p.v.agents} />
 									</Show>
 								)} />
 							)}</Show>

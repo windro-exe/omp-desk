@@ -7,7 +7,7 @@ import { panel } from './panel'
 import { moon, N } from './Start'
 import { act, busy, tierOf, toggleVibe, type View, wide } from './store'
 import { Thought, Work } from './parts'
-import { onFile, RUNNING, summary, title, Todos } from './tools'
+import { RUNNING, short, title, Todos } from './tools'
 import { duration, Icon } from './ui'
 import { Vibe } from './Vibe'
 import { prefs } from './prefs'
@@ -213,7 +213,7 @@ export function partsOf(calls: { name: string; on: string; failed: boolean }[]) 
 export const more = (p: Part, rest = 0) => { const n = p.on.length - 1 + rest; return n ? `and ${n} more` : p.n > 1 ? `${p.n} times` : '' }
 
 /** Steps that follow each other, as one line under the words they belong to. It opens to every one of them. */
-export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop) => JSX.Element }) {
+export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop, only: () => boolean) => JSX.Element }) {
 	const [open, setOpen] = createSignal(false)
 	const run = (s: Stop) => (s.block.t === 'tool' ? p.v.tools[s.block.id] : undefined)
 	const byKey = createMemo(() => new Map(p.list.map(s => [s.key, s])))
@@ -225,8 +225,7 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop) => JSX.E
 	const said = createMemo(() => {
 		const calls = (now() ? [now()!] : p.list).filter(s => s.block.t === 'tool').map(s => {
 			const c = s.block as Extract<Block, { t: 'tool' }>
-			const on = summary(c).split('\n')[0].split('  in  ')[0].trim()
-			return { name: c.name, on: onFile(c.name) ? on.split(/[\\/]/).filter(Boolean).at(-1) ?? on : on, failed: run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode }
+			return { name: c.name, on: short(c), failed: run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode }
 		})
 		// Thinking is only named when there was nothing else.
 		return calls.length ? partsOf(calls) : [{ name: 'thought', on: [now() ? '' : words(p.list[0]).split('\n')[0].slice(0, 160)], n: 1, failed: false }]
@@ -264,7 +263,7 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop) => JSX.E
 				<Icon name="chevron-down" size={13} class="turn" />
 			</button>
 			{/* By key, so a row keeps its place and its state while more of them come. */}
-			<Show when={open()}><div class="work-in"><For each={p.list.map(s => s.key)}>{k => { let was = byKey().get(k)!; return p.card(() => (was = byKey().get(k) ?? was)) }}</For></div></Show>
+			<Show when={open()}><div class="work-in"><For each={p.list.map(s => s.key)}>{k => { let was = byKey().get(k)!; return p.card(() => (was = byKey().get(k) ?? was), () => p.list.length === 1) }}</For></div></Show>
 			<Show when={!open()}><For each={kept()}>{k => <Show when={byKey().get(k)}>{s => <Thought text={words(s())} live={going(s())} />}</Show>}</For></Show>
 		</section>
 	)

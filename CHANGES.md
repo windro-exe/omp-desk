@@ -2,6 +2,10 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.7 (27 December 2026)
+
+- A line that holds a single step opens straight to its text. It used to show the same row a second time, which took another click.
+
 ## 0.6.6 (27 December 2026)
 
 - A thought the model sent without any words no longer leaves an empty "Thought" row. To get the words, turn off "Omit Thinking summaries" in the settings, under Model.

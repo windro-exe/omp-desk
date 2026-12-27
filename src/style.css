@@ -1790,6 +1790,7 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 .work-line .turn { flex: none; color: var(--ink3); transform: rotate(-90deg); transition: transform .35s var(--spring); } .work-line .work-part:last-of-type + .turn { margin-left: auto; } .open > .work-line .turn { transform: none; }
 .work-line time + .turn { margin-left: -10px; }
 .work-in { padding: 0 10px 8px; animation: swap .35s var(--spring); } .work-in .tool { padding-left: 0; }
+.tool-what { padding: 2px 0 8px; font: 430 .87rem/1.5 var(--mono); color: var(--ink2); overflow-wrap: anywhere; }
 .work-box > .thought { padding: 2px 10px 10px; }
 .assistant > .md.way { font-size: 1.05rem; line-height: 1.6; color: color-mix(in oklab, var(--fg), var(--ink2) 75%); }
 .assistant > .md.after { padding-top: 26px; } .assistant > .md.way.after { padding-top: 14px; }

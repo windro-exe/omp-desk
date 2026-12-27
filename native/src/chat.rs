@@ -240,15 +240,14 @@ impl Talk<'_> {
         }
     }
     /// The step that is under way, or that shows how the last one went.
-    fn one(&self, ui: &mut Ui, kit: &mut Kit, i: usize, b: usize, within: Option<f32>) {
-        let w = within.unwrap_or(self.w);
+    fn one(&self, ui: &mut Ui, kit: &mut Kit, i: usize, b: usize, row: card::Row, w: f32) {
         let (blocks, live) = self.blocks(i);
         match &blocks[b] {
             // By time: the key changes when the message ends.
-            Block::Thinking(t) => thinking(ui, kit, &format!("{}:{b}", self.v.convo.items[i].at), t, live && b + 1 == blocks.len(), self.thinking, w, self.place),
+            Block::Thinking(t) => thinking(ui, kit, &format!("{}:{b}", self.v.convo.items[i].at), t, live && b + 1 == blocks.len(), self.thinking, row, w, self.place),
             block => {
                 if let Some(c) = Call::of(block, &self.v.convo.tools, &self.v.agents, self.v.busy() && self.last == Some(i)) {
-                    card::tool(ui, kit, c, self.tools, within.is_some(), w, self.place);
+                    card::tool(ui, kit, c, self.tools, row, w, self.place);
                 }
             }
         }
@@ -283,9 +282,7 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
         _ => { let (blocks, live) = t.blocks(s.0); live && s.1 + 1 == blocks.len() }
     };
     let call = |s: (usize, usize)| if let Block::Tool { name, args, raw, .. } = block(s) {
-        let on = card::summary(name, args, raw);
-        let on = if card::on_file(name) { crate::desk::name_of(&on).to_string() } else { on.lines().next().unwrap_or_default().split("  in  ").next().unwrap_or_default().trim().to_string() };
-        Some((name.clone(), on, card::failed(run(s))))
+        Some((name.clone(), card::short(name, &card::summary(name, args, raw)), card::failed(run(s))))
     } else { None };
     let now = list.iter().rfind(|s| going(s)).copied();
     let thought = |s: (usize, usize)| if let Block::Thinking(x) = block(s) { x.replace("**", "") } else { String::new() };
@@ -354,7 +351,9 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, list: &[(usize, usize)]) {
         let at = ui.cursor().min;
         let w = t.w - 25.0;
         let mut c = ui.new_child(UiBuilder::new().id_salt("in").max_rect(Rect::from_min_size(at + vec2(25.0, 0.0), vec2(w, f32::INFINITY))));
-        list.iter().for_each(|s| t.one(&mut c, kit, s.0, s.1, Some(w)));
+        // The line already names a step that is the only one: it opens straight to what is in it.
+        let row = if list.len() == 1 { card::Row::Only } else { card::Row::Among };
+        list.iter().for_each(|s| t.one(&mut c, kit, s.0, s.1, row, w));
         let tall = c.cursor().min.y - at.y + 6.0;
         ui.allocate_space(vec2(t.w, tall));
     });
@@ -400,19 +399,31 @@ pub fn swarm(ui: &Ui, kit: &mut Kit, at: Pos2) {
     }
 }
 #[allow(clippy::too_many_arguments)]
-fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode: &str, w: f32, place: Where) {
+fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode: &str, row: card::Row, w: f32, place: Where) {
     if text.trim().is_empty() && !live {
         return;
     }
     let look = kit.look;
     let id = format!("card {key}");
     let held = mode == "live" && kit.kept.held.contains(key);
+    let bare = text.replace("**", "");
+    let wide = (w - 40.0).min(520.0);
+    if row == card::Row::Only {
+        // It stays open when more steps join it.
+        kit.kept.open.insert(id, true);
+        if live || held {
+            musing(ui, kit, &bare, live, wide);
+        } else {
+            reply(ui, kit, text, 40.0, wide, card::note_ink(look), place);
+        }
+        ui.add_space(8.0);
+        return;
+    }
     let open = kit.is_open(&id, mode == "open" || mode == "live" && live || held);
     let (_, r) = ui.allocate_space(vec2(w, 36.0));
     let y = r.center().y;
     let hit = press(ui, r.with_min_x(r.min.x + 34.0), key, "Thought");
     let x = card::head(ui, kit, r, "thought", if live { "Thinking" } else { "Thought" }, live, false, hit.hovered() || open);
-    let bare = text.replace("**", "");
     if !open && !live {
         cut(ui.painter(), pos2(x, y), &bare.trim().lines().next().unwrap_or_default().chars().take(160).collect::<String>(), sans(14.0), look.ink3, r.max.x - x - 24.0);
     }
@@ -425,7 +436,6 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
     if !open {
         return;
     }
-    let wide = (w - 40.0).min(520.0);
     if live || held {
         musing(ui, kit, &bare, live, wide);
     } else {
@@ -667,7 +677,7 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
             }
             Block::Image { data, mime } => picture(ui, kit, data, mime, 40.0, t.w - 40.0),
             Block::Text(_) => {}
-            _ => t.one(ui, kit, i, b, None),
+            _ => t.one(ui, kit, i, b, card::Row::Own, t.w),
         }
     }
     if let Some(e) = error {

@@ -618,8 +618,19 @@ pub fn head(ui: &Ui, kit: &mut Kit, r: Rect, name: &str, word: &str, going: bool
     let end = ui.painter().text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, word, sans(14.0), if lit { look.fg } else { look.ink2 }).max.x;
     (r.min.x + 108.0).max(end + 10.0)
 }
-/// One tool call. `within` a line of steps it is shut until you ask for it, unless it failed.
-pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, within: bool, w: f32, place: Where) {
+/// How a step stands: on its own, as one row of an opened line, or as all that line holds. Then the line is its head.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Row {
+    Own,
+    Among,
+    Only,
+}
+/// What a line of steps says a call was about.
+pub fn short(name: &str, line: &str) -> String {
+    if on_file(name) { crate::desk::name_of(line).to_string() } else { line.lines().next().unwrap_or_default().split("  in  ").next().unwrap_or_default().trim().to_string() }
+}
+/// One tool call. Among others it is shut until you ask for it, unless it failed.
+pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, row: Row, w: f32, place: Where) {
     let look = kit.look;
     // A call with no result is still going only if omp is; otherwise it was cut off.
     let state = c.run.map(|r| r.state);
@@ -630,18 +641,28 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, within: bool, w: f3
     let d = c.run.map_or(&none, |r| &r.result["details"]);
     let quiet = QUIET.contains(&c.name) || c.name == "task" && c.agents.is_empty() && !going;
     let key = turn_key(c.id);
-    let open = kit.is_open(&key, failed || mode == "open" || mode == "preview" && !quiet && !within);
+    let open = kit.is_open(&key, failed || mode == "open" || mode == "preview" && !quiet && row == Row::Own);
+    let only = row == Row::Only;
+    if only {
+        // It stays open when more steps join it.
+        kit.kept.open.insert(key.clone(), true);
+    }
+    let open = open || only;
     let line = summary(c.name, c.args, c.raw);
     let ms = took(c.run);
-    if c.name == "bash" && !within {
+    if c.name == "bash" && row == Row::Own {
         let text = c.run.map_or(String::new(), |r| convo::plain(&r.result["content"]));
         return command(ui, kit, Command { id: c.id, line: &line, text, going, stopped, behind: d["async"]["jobId"].is_string(), failed, code: d["exitCode"].as_i64(), ms, mine: false, open }, w, place);
     }
     let top = ui.cursor().min;
-    let (_, r) = ui.allocate_space(vec2(w, 36.0));
+    let what = d["spawned"]["id"].as_str().unwrap_or(&line);
+    // What the line above says already is not said again.
+    let named = only && (c.name == "bash" || what == short(c.name, &line));
+    let (_, r) = ui.allocate_space(vec2(w, if named { 0.0 } else { 36.0 }));
     let y = r.center().y;
-    let hit = press(ui, r.with_min_x(r.min.x + 34.0), c.id, &line);
-    let x = head(ui, kit, r, c.name, &title(c.name, going), going, failed, hit.hovered() || open);
+    let hit = (!only).then(|| press(ui, r.with_min_x(r.min.x + 34.0), c.id, &line));
+    let lit = hit.as_ref().is_some_and(|h| h.hovered());
+    let x = if only { r.min.x + 40.0 } else { head(ui, kit, r, c.name, &title(c.name, going), going, failed, lit || open) };
     let mut badge: Vec<(String, Color32)> = match c.name {
         "grep" => vec![(count(&d["matchCount"], "match", "matches"), look.ink3)],
         "glob" => vec![(count(&d["fileCount"], "file", "files"), look.ink3)],
@@ -662,19 +683,20 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, within: bool, w: f3
     }
     badge.retain(|b| !b.0.is_empty());
     let badge_w: f32 = badge.iter().map(|b| wide(ui.painter(), &b.0, sans(12.25)) + 6.0).sum();
-    let what = d["spawned"]["id"].as_str().unwrap_or(&line);
     // Its end stands at the right, clear of the arrow.
-    let shown = hit.hovered() || hit.has_focus() || open;
-    let from = r.max.x - badge_w - if shown { 18.0 } else { 0.0 };
-    cut(ui.painter(), pos2(x, y), what, mono(13.0), if hit.hovered() || open { look.fg } else { look.ink2 }, from - x - 10.0);
-    let mut x = from + 6.0;
-    for (t, color) in badge {
-        x = ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, t, sans(12.25), color).max.x + 6.0;
+    let shown = hit.as_ref().filter(|h| h.hovered() || h.has_focus() || open);
+    let from = r.max.x - badge_w - if shown.is_some() { 18.0 } else { 0.0 };
+    if !named {
+        cut(ui.painter(), pos2(x, y), what, mono(13.0), if lit || open && !only { look.fg } else { look.ink2 }, from - x - 10.0);
+        let mut x = from + 6.0;
+        for (t, color) in badge {
+            x = ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, t, sans(12.25), color).max.x + 6.0;
+        }
     }
-    if shown {
+    if let Some(hit) = shown {
         arrow(ui, pos2(r.max.x - 6.0, y), open, hit.id, look.ink3);
     }
-    if hit.clicked() {
+    if hit.is_some_and(|h| h.clicked()) {
         kit.turn(&key, !open);
     }
     if open && c.name == "bash" {
@@ -697,8 +719,12 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, within: bool, w: f3
         if !text.trim().is_empty() {
             list.push(copying("Copy output", text));
         }
-        list.push(folding(key, open, "details"));
-        list[from].apart = from > 0;
+        if !only {
+            list.push(folding(key, open, "details"));
+        }
+        if let Some(first) = list.get_mut(from) {
+            first.apart = from > 0;
+        }
         kit.talk_menu(ui, at, place.view, list);
     }
 }
@@ -779,7 +805,8 @@ fn body(ui: &mut Ui, kit: &mut Kit, c: &Call, d: &Value, line: &str, failed: boo
         "vibe_spawn" | "vibe_send" => reply(ui, kit, &if field("prompt").is_empty() { field("message") } else { field("prompt") }, 40.0, w - 40.0, note_ink(look), place),
         "advise" => reply(ui, kit, &field("note"), 40.0, w - 40.0, note_ink(look), place),
         _ => {
-            if title(c.name, false).to_lowercase() == c.name.strip_prefix("mcp__").unwrap_or(c.name).replace("__", " ").replace('_', " ").to_lowercase() {
+            // A tool without a name of its own shows what it was given.
+            if !matches!(c.name, "read" | "goal" | "github") && title(c.name, false).to_lowercase() == c.name.strip_prefix("mcp__").unwrap_or(c.name).replace("__", " ").replace('_', " ").to_lowercase() {
                 let side = keys(ui, c.args.as_object().into_iter().flatten().map(|x| x.0), mono(12.6));
                 for (k, v) in c.args.as_object().into_iter().flatten().filter(|(k, _)| *k != "i") {
                     pair(ui, kit, k, &v.as_str().map_or_else(|| v.to_string(), String::from), mono(12.6), side, w);
@@ -941,6 +968,12 @@ pub fn crew(ui: &mut Ui, kit: &mut Kit, list: &[&Value], left: f32, w: f32) {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn a_line_names_a_step_shortly() {
+        assert_eq!(short("read", "C:\\web\\src\\login.ts"), "login.ts");
+        assert_eq!(short("grep", "next=  in  src"), "next=");
+        assert_eq!(short("bash", "npm test\nnpm run build"), "npm test");
+    }
     #[test]
     fn the_shells_last_word_is_left_out() {
         let read = |t: &str| EXIT.replace(t, "").to_string();

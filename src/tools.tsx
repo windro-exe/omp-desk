@@ -1,5 +1,5 @@
 // One card per tool call: a summary line that is enough on its own, and a body for when it is not.
-import { createMemo, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js'
 import { plain, toBlocks, type Block, type ToolRun } from './convo'
 import { highlight, languageOf, Markdown } from './Markdown'
 import { Island } from './line'
@@ -327,7 +327,14 @@ const QUIET = /^(vibe_wait|vibe_kill|vibe_list|read|grep|glob|find|ast_grep|lsp|
 export const onFile = (name: string) => /^(read|write|edit|ast_edit)$/.test(name)
 
 /** `within` a line of steps it is shut until you ask for it, unless it failed. */
-export function ToolCard(p: { within?: boolean; call: Call; run?: ToolRun; live: boolean; agents?: Record<string, any> }) {
+/** What a line of steps says a call was about. */
+export function short(c: Call) {
+	const on = summary(c).split('\n')[0].split('  in  ')[0].trim()
+	return onFile(c.name) ? on.split(/[\\/]/).filter(Boolean).at(-1) ?? on : on
+}
+
+/** `only`: all that an opened line of steps holds. The line is its head, so what that says is not said again. */
+export function ToolCard(p: { within?: boolean; only?: boolean; call: Call; run?: ToolRun; live: boolean; agents?: Record<string, any> }) {
 	// A call with no result is still going only if omp is; otherwise it was cut off.
 	const state = () => p.run?.state ?? (p.live ? 'waiting' : 'stopped')
 	const going = () => state() === 'running' || state() === 'waiting'
@@ -337,20 +344,24 @@ export function ToolCard(p: { within?: boolean; call: Call; run?: ToolRun; live:
 	const raw = () => p.call.name === 'task' && !agents().length && !going()
 	const initial = () => prefs.tools === 'open' || (prefs.tools === 'preview' && !p.within && !QUIET.test(p.call.name) && !raw())
 	const [touched, setTouched] = createSignal<boolean>()
-	const open = () => touched() ?? (initial() || failed())
+	// It stays open when more steps join it.
+	createEffect(() => p.only && setTouched(true))
+	const open = () => p.only || (touched() ?? (initial() || failed()))
 	const ms = () => p.run?.result?.details?.wallTimeMs ?? (p.run?.ended && p.run.started ? p.run.ended - p.run.started : 0)
 	const enter = (el: Element) => p.live && queueMicrotask(() => el.isConnected && animate(el, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], 480))
 	const toggle = () => (setTouched(!open()), wake(700))
 	const out = () => strip(plain(p.run?.result?.content)).trim()
+	const what = () => p.run?.result?.details?.spawned?.id ?? summary(p.call).split('\n')[0]
 	return (
 		<Show when={p.call.name !== 'bash' || p.within} fallback={
 			<ShellCard ref={enter} command={summary(p.call)} text={plain(p.run?.result?.content)} state={p.run?.result?.details?.async?.jobId ? 'behind' : state()} code={p.run?.result?.details?.exitCode} ms={ms()} open={open()} onOpen={toggle} />
 		}>
-		<section class={['tool', state(), failed() && 'failed', open() && 'open', going() && 'live'].filter(Boolean).join(' ')} ref={el => (enter(el), offer(el, () => [!!out() && copying('Copy output', out()), { label: open() ? 'Hide details' : 'Show details', icon: open() ? 'chevron-up' : 'chevron-down', run: toggle }]))}>
+		<section class={['tool', state(), failed() && 'failed', open() && 'open', going() && 'live'].filter(Boolean).join(' ')} ref={el => (enter(el), offer(el, () => [!!out() && copying('Copy output', out()), !p.only && { label: open() ? 'Hide details' : 'Show details', icon: open() ? 'chevron-up' : 'chevron-down', run: toggle }]))}>
+			<Show when={!p.only} fallback={<Show when={p.call.name !== 'bash' && what() !== short(p.call)}><p class="tool-what">{what()}</p></Show>}>
 			<button type="button" class="tool-head" aria-expanded={open()} onClick={toggle}>
 				<Work name={p.call.name} live={going()} failed={failed()} />
 				<b>{title(p.call.name, going())}</b>
-				<span class="what" title={summary(p.call)} data-name={onFile(p.call.name) ? summary(p.call) : undefined}>{p.run?.result?.details?.spawned?.id ?? summary(p.call).split('\n')[0]}</span>
+				<span class="what" title={summary(p.call)} data-name={onFile(p.call.name) ? summary(p.call) : undefined}>{what()}</span>
 				<span class="badge">
 					{badge(p.call, p.run?.result?.details)}
 					<Show when={p.call.name === 'bash' && p.run?.result?.details?.exitCode}>{n => <span class="removed">exit {n()}</span>}</Show>
@@ -359,6 +370,7 @@ export function ToolCard(p: { within?: boolean; call: Call; run?: ToolRun; live:
 				</span>
 				<Icon name="chevron-down" size={13} class="turn" />
 			</button>
+			</Show>
 			<Show when={open()}>
 				<div class="tool-body">
 					<Show when={p.call.name === 'bash'} fallback={<Body call={p.call} run={p.run} agents={agents()} />}>
