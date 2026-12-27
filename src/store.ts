@@ -351,6 +351,19 @@ export const VIBE = 'vibe-mode'
 export const vibeOn = (v: View) => !!v.status[VIBE]
 /** Runs a command whose effect shows by itself, without an entry in the conversation. */
 export const quietly = (id: string, line: string) => runCommand(id, line).finally(() => setCapture())
+/** Main agents of your own. They are written on the computer. */
+export type Agent = { name: string; description: string; model: string; effort: string; text: string }
+export const [agents, setAgents] = createSignal<Agent[]>([])
+export const fetchAgents = () => ask<Agent[]>('main-agents').then(setAgents)
+/** The agent a session is on, as omp says it; empty for omp itself. */
+export const agentOf = (v: View) => /agent: (\S+)/.exec(v.status['main-agents'] ?? '')?.[1].replace(/\x1b.*/, '') ?? ''
+export async function useAgent(id: string, name: string) {
+	await ensure(id)
+	// A session that began before there were agents has no such command, and would send the line to the model.
+	if (!state.views[id]?.commands.some(c => c.name === 'agent')) throw new Error('This session began before omp knew your agents. Start a new one to use them.')
+	await quietly(id, `/agent ${name || 'off'}`)
+	await refreshState(id)
+}
 export const toggleVibe = (id: string) => quietly(id, '/vibe')
 /** What else `desk.ts` tells: precise mode, the pause, prompts for later, and runs of /omfg and /cleanse. */
 export const DESK = 'desk'

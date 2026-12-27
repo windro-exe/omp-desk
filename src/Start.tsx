@@ -10,10 +10,10 @@ import { numbering } from './listing'
 import { Lettering } from './line'
 import { setOverlay } from './panel'
 import { LEVELS } from './parts'
-import { act, nameOf, recentFolders, short, state, wide } from './store'
+import { act, agents, fetchAgents, nameOf, recentFolders, short, state, wide } from './store'
 import { Icon, IconButton } from './ui'
 import { ripple, world } from './world'
-import { effort, extras, fetchModels, flick, images, levels, mode, MODES, model, ModelList, ready, setCwd, setExtras, setImages, setLevel, setMode, setText, start, switches, SWITCHES, text, where } from './setup'
+import { agent, pickAgent, effort, extras, fetchModels, flick, images, levels, mode, MODES, model, ModelList, ready, setCwd, setExtras, setImages, setLevel, setMode, setText, start, switches, SWITCHES, text, where } from './setup'
 
 /** Carries what was on the start screen over to its place in the chat. */
 function carry(from: { at: DOMRect; to: () => Element | null | undefined; ms: number; grow?: boolean }[]) {
@@ -81,13 +81,13 @@ export function Start() {
 	let row!: HTMLDivElement
 	let line!: HTMLDivElement
 	let picker!: HTMLInputElement
-	type Page = 'model' | 'folder' | 'attach'
+	type Page = 'model' | 'folder' | 'agent' | 'attach'
 	const [open, setOpen] = createSignal<'' | Page>('')
 	const [hint, setHint] = createSignal('')
 	const glow = () => { const l = levels().filter(x => x !== 'auto'); return !l.length ? 0.6 : effort() === 'auto' ? 0.55 + 0.3 * Math.sin(performance.now() / 900) : l.indexOf(effort()) / Math.max(1, l.length - 1) }
 	let away = false
 
-	createEffect(() => state.link === 'open' && act(fetchModels()))
+	createEffect(() => state.link === 'open' && (act(fetchModels()), act(fetchAgents())))
 	onMount(() => {
 		const stop = lake(document.querySelector<HTMLElement>('.home')!, () => [mode().id, ...switches()], glow)
 		onCleanup(() => stop(away))
@@ -169,6 +169,12 @@ export function Start() {
 						<li><button type="button" onClick={() => (shape(''), setOverlay('folder'))}><Icon name="folder-open" size={15} /><b>Another folder…</b></button></li>
 					</ul>
 				</Show>
+				<Show when={open() === 'agent'}>
+					<ul class="st-folders">
+						<li><button type="button" aria-pressed={!agent()} onClick={() => (pickAgent(''), shape(''))}><Icon name="user-round" size={15} /><b>omp</b><small>Its own role and style</small></button></li>
+						<For each={agents()}>{a => <li><button type="button" aria-pressed={a.name === agent()} onClick={() => (pickAgent(a.name), shape(''))}><Icon name="user-round" size={15} /><b>{a.name}</b><small>{a.description || a.text.split('\n')[0]}</small></button></li>}</For>
+					</ul>
+				</Show>
 				<Show when={open() === 'attach'}>
 					<Attach cwd={where()} files={() => filesIn(where())} extras={extras()} onImages={() => picker.click()} onToggle={x => setExtras(l => (l.some(y => y.value === x.value) ? l.filter(y => y.value !== x.value) : [...l, x]))} />
 				</Show>
@@ -190,6 +196,7 @@ export function Start() {
 			</form>
 			<div ref={line} class="st-line">
 				<button type="button" class="st-part st-folder" aria-label={`Project: ${nameOf(where())}`} title="Project" aria-expanded={open() === 'folder'} onClick={() => flip('folder')}><Icon name="folder" size={16} /><span>{nameOf(where())}</span></button>
+				<Show when={agents().length}><button type="button" class="st-part st-agent" classList={{ own: !!agent() }} aria-label={`Agent: ${agent() || 'omp'}`} title="Agent" aria-expanded={open() === 'agent'} onClick={() => flip('agent')}><Icon name="user-round" size={16} /><span>{agent() || 'omp'}</span></button></Show>
 				<button type="button" class="st-part st-model" aria-label={`Model: ${model()?.name ?? 'omp decides'}`} title="Model" aria-expanded={open() === 'model'} onClick={() => flip('model')}><Show when={model()?.provider} keyed>{id => <Logo id={id} size={19} />}</Show><span>{model()?.name.replace(/^Claude /, '') ?? 'Default model'}</span></button>
 				<Show when={levels().length}><Effort /></Show>
 			</div>

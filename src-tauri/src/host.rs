@@ -289,7 +289,7 @@ fn new_session_id() -> String {
 /// Pairing is managed at the computer: a phone cannot read the key again, reopen the port or unpair others.
 /// A window would open, or a command run, where nobody asked for it.
 fn permitted(op: &str, remote: bool) -> bool {
-    !remote || !matches!(op, "remote" | "unpair" | "forget" | "terminal" | "reveal" | "open-file" | "console")
+    !remote || !matches!(op, "remote" | "unpair" | "forget" | "terminal" | "reveal" | "open-file" | "console" | "main-agent-save" | "main-agent-remove")
 }
 
 /// Some of omp exists only in its terminal; this file adds it for the sessions opened here.
@@ -919,7 +919,7 @@ impl Host {
         let done = self.handle(client, remote, req).await;
         if let Err(e) = &done {
             let op = log::plain(req["op"].as_str().unwrap_or("?"));
-            let private = matches!(&*op, "commit" | "commit-message" | "note-save" | "set" | "secret-add" | "secret-remove" | "service-add" | "plugin" | "skill" | "send");
+            let private = matches!(&*op, "commit" | "commit-message" | "note-save" | "main-agent-save" | "set" | "secret-add" | "secret-remove" | "service-add" | "plugin" | "skill" | "send");
             log::once(format!("\"{op}\" failed{}{}", if private { "" } else { ": " }, if private { String::new() } else { log::plain(e) }));
         }
         done
@@ -1039,6 +1039,15 @@ impl Host {
                     let path = notes::known(&all, req["path"].as_str().unwrap_or_default())?;
                     if op == "note" { notes::read(&path) } else { notes::write(&path, req["text"].as_str().ok_or("Missing text")?, req["at"].as_u64()) }
                 }).await?
+            }
+            "main-agents" => blocking(crate::agents::list).await?,
+            "main-agent-save" => {
+                let req = req.clone();
+                blocking(move || crate::agents::save(&req)).await?
+            }
+            "main-agent-remove" => {
+                let name = s("name")?.to_string();
+                blocking(move || crate::agents::remove(&name)).await?
             }
             "files" => files(s("cwd")?).await?,
             "places" => blocking(|| Ok(open::places())).await?,
@@ -1550,10 +1559,10 @@ mod tests {
 
     #[test]
     fn a_phone_cannot_manage_pairing() {
-        for op in ["remote", "unpair", "forget", "terminal", "reveal", "open-file", "console"] {
+        for op in ["remote", "unpair", "forget", "terminal", "reveal", "open-file", "console", "main-agent-save", "main-agent-remove"] {
             assert!(!permitted(op, true) && permitted(op, false));
         }
-        assert!(permitted("send", true));
+        assert!(permitted("send", true) && permitted("main-agents", true));
     }
 
     #[test]

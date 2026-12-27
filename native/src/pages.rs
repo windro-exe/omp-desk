@@ -41,7 +41,7 @@ pub struct Sheets {
 }
 
 const GROUPS: [(&str, &str, &[&str]); 7] = [
-    ("Modes", "sliders-horizontal", &["plan", "vibe", "precise", "goal", "guided-goal", "loop", "pause", "fast", "ultrafast", "slow", "advisor", "prewalk", "computer", "browser", "skillful", "extended-context", "ratchet"]),
+    ("Modes", "sliders-horizontal", &["agent", "plan", "vibe", "precise", "goal", "guided-goal", "loop", "pause", "fast", "ultrafast", "slow", "advisor", "prewalk", "computer", "browser", "skillful", "extended-context", "ratchet"]),
     ("Model", "cpu", &["model", "switch", "modelpreset", "effort", "sampling", "force"]),
     ("Context", "layers", &["context", "compact", "shake", "handoff", "fresh", "reload", "memory", "todo"]),
     ("Beside the chat", "git-fork", &["tan", "schedule", "omfg", "cleanse", "plan-review"]),
@@ -73,7 +73,7 @@ fn open_command(h: &Hand, d: &mut Desk, k: &mut Kept, id: &str, c: &Value) {
         "compact" => k.sheet = Some("compact"),
         "usage" => k.sheet = Some("usage"),
         "goal" | "context" => k.panel = Some("info"),
-        "plan" | "vibe" | "loop" | "fast" | "slow" | "precise" => k.sheet = Some("modes"),
+        "agent" | "plan" | "vibe" | "loop" | "fast" | "slow" | "precise" => k.sheet = Some("modes"),
         "plugins" | "marketplace" => k.act = Some("plugins"),
         "pause" | "plan-review" => quietly(h, id, &format!("/{name}")),
         "schedule" => k.sheet = Some("schedule"),
@@ -197,6 +197,15 @@ impl Sheets {
             ("folder", _) => sheet(ui, kit, now, 760.0, |ui, kit, w| self.folder(ui, kit, d, w, home)),
             ("usage", _) => sheet(ui, kit, now, 600.0, |ui, kit, w| usage(ui, kit, w)),
             ("phone", _) => sheet(ui, kit, now, 420.0, |ui, kit, w| self.phone(ui, kit, w)),
+            ("agent", _) => {
+                let over = self.over.clone();
+                let out = sheet(ui, kit, now, 680.0, |ui, kit, w| crate::role::page(ui, kit, d, &over, w));
+                let saved = std::mem::take(&mut *self.over.lock().unwrap());
+                if out || saved || kit.kept.role.is_none() {
+                    crate::role::shut(kit, saved);
+                }
+                false
+            }
             ("modes", Some(v)) => sheet(ui, kit, now, 660.0, |ui, kit, w| self.modes(ui, kit, d, v, w)),
             ("compact", Some(v)) => sheet(ui, kit, now, 600.0, |ui, kit, w| self.compact(ui, kit, v, w)),
             ("schedule", Some(v)) => sheet(ui, kit, now, 600.0, |ui, kit, w| beside::later(ui, kit, v, self, w)),
@@ -732,6 +741,11 @@ impl Sheets {
             ui.painter().text(r.min + vec2(0.0, 10.0), Align2::LEFT_CENTER, t, sans(14.0), look.ink3);
         };
         let hint = |ui: &mut Ui, kit: &Kit, t: &str| { ui.add_space(8.0); words(ui, kit, say(t, sans(14.0), 21.0, look.ink3, w), 0.0); };
+        title(ui, "Agent");
+        crate::role::of_session(ui, kit, v, w, 224.0, Some("modes"));
+        hint(ui, kit, "Who omp is in this session. Your agents are there in every project, and in the terminal with /agent.");
+        ui.add_space(20.0);
+
         title(ui, "Approvals");
         let (_, r) = ui.allocate_space(vec2(w, 36.0));
         const ASKS: [[&str; 2]; 4] = [["always-ask", "Always ask"], ["always-ask-cached", "Ask and remember"], ["write", "Ask for commands"], ["yolo", "Never ask"]];

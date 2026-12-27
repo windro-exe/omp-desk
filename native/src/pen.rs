@@ -150,6 +150,8 @@ pub struct Kept {
     pub wanted: Option<(String, String)>,
     /// What a reload would interrupt or lose, while it waits for a yes.
     pub losing: String,
+    /// The main agent that is being written.
+    pub role: Option<crate::role::Draft>,
     /// The project whose instructions were asked for.
     pub guide: Option<String>,
     /// What is typed into each view's box.

@@ -1,5 +1,7 @@
 //! omp desk on a computer without a screen: runs omp there, and lets the phone app or a browser in. Everything it can
 //! do is a command, which asks the running server over a socket that only this user can open.
+#[path = "../../src-tauri/src/agents.rs"]
+mod agents;
 #[path = "../../src-tauri/src/host.rs"]
 #[allow(dead_code)]
 mod host;

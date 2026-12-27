@@ -11,13 +11,13 @@ import { all, alsoCalled, CATS } from './settings/catalogue'
 import { setQuery } from './settings/rows'
 import { setCwd } from './setup'
 import { goHome, open } from './Sidebar'
-import { act, ask, busy, capture, command, deskOf, ensure, handOver, isDesktop, isHidden, nameOf, prompt, quietly, recentFolders, runCommand, set, setCapture, setEditorText, short, state, toggleVibe, vibeOn, view, type View } from './store'
+import { act, agentOf, agents, ask, busy, capture, command, deskOf, ensure, fetchAgents, handOver, isDesktop, isHidden, nameOf, prompt, quietly, recentFolders, runCommand, set, setCapture, setEditorText, short, state, toggleVibe, useAgent, vibeOn, view, type View } from './store'
 import { byGroup, Dialog, Icon, IconButton, Picker, rank, strip, Switch } from './ui'
 
 /** How the groups of the command menu follow each other. */
 const FIRST = ['This session', 'Go to', 'App']
 const GROUPS: [string, string, string[]][] = [
-	['Modes', 'sliders-horizontal', ['plan', 'vibe', 'precise', 'goal', 'guided-goal', 'loop', 'pause', 'fast', 'ultrafast', 'slow', 'advisor', 'prewalk', 'computer', 'browser', 'skillful', 'extended-context', 'ratchet']],
+	['Modes', 'sliders-horizontal', ['agent', 'plan', 'vibe', 'precise', 'goal', 'guided-goal', 'loop', 'pause', 'fast', 'ultrafast', 'slow', 'advisor', 'prewalk', 'computer', 'browser', 'skillful', 'extended-context', 'ratchet']],
 	['Model', 'cpu', ['model', 'switch', 'modelpreset', 'effort', 'sampling', 'force']],
 	['Context', 'layers', ['context', 'compact', 'shake', 'handoff', 'fresh', 'reload', 'memory', 'todo']],
 	['Beside the chat', 'git-fork', ['tan', 'schedule', 'omfg', 'cleanse', 'plan-review']],
@@ -111,7 +111,7 @@ export const CommandHost = () => (
 export function openCommand(v: View, c: any) {
 	const screens: Record<string, () => void> = {
 		model: () => openBox('model'), switch: () => openBox('model'), effort: () => openBox('effort'), compact: () => setOverlay('compact'), usage: () => setOverlay('usage'),
-		goal: () => setPanel('info'), context: () => setPanel('info'), plan: () => setOverlay('modes'), vibe: () => setOverlay('modes'), loop: () => setOverlay('modes'), fast: () => setOverlay('modes'), slow: () => setOverlay('modes'), plugins: () => setOverlay('plugins'), marketplace: () => setOverlay('plugins'), precise: () => setOverlay('modes'),
+		agent: () => setOverlay('modes'), goal: () => setPanel('info'), context: () => setPanel('info'), plan: () => setOverlay('modes'), vibe: () => setOverlay('modes'), loop: () => setOverlay('modes'), fast: () => setOverlay('modes'), slow: () => setOverlay('modes'), plugins: () => setOverlay('plugins'), marketplace: () => setOverlay('plugins'), precise: () => setOverlay('modes'),
 		pause: () => act(quietly(v.id, '/pause')), 'plan-review': () => act(quietly(v.id, '/plan-review')),
 	}
 	setOverlay('')
@@ -190,6 +190,18 @@ export function ModeRow(p: { icon: string; name: string; text: string; on: boole
 
 /** Why a mode cannot be switched on now, as in omp's terminal: plan, vibe, precise and a goal exclude each other. */
 const taken = (v: View, own: string) => (v.st?.planModeEnabled ? 'Leave plan mode first' : v.st?.goal?.enabled || v.st?.goal?.goal?.status === 'paused' ? 'Drop the goal first' : own !== 'vibe' && vibeOn(v) ? 'Leave vibe mode first' : own !== 'precise' && deskOf(v).precise ? 'Leave precise mode first' : undefined)
+/** Who omp is in this session, once you have written an agent on the computer. */
+export function AgentChoice(p: { v: View }) {
+	act(fetchAgents())
+	return (
+		<Show when={agents().length}>
+			<section class="agent-choice">
+				<h3>Agent</h3>
+				<Choice label="Agent" value={agentOf(p.v)} options={[['', 'omp'], ...agents().map(a => [a.name, a.name] as [string, string])]} onChange={name => act(useAgent(p.v.id, name))} />
+			</section>
+		</Show>
+	)
+}
 export const VibeRow = (p: { v: View; text: string }) => <ModeRow icon="bot" name="Vibe" text={p.text} off={vibeOn(p.v) ? undefined : taken(p.v, 'vibe')} on={vibeOn(p.v)} onChange={() => toggleVibe(p.v.id)} />
 export const PreciseRow = (p: { v: View; text: string }) => <ModeRow icon="crosshair" name="Precise" text={p.text} off={deskOf(p.v).precise ? undefined : taken(p.v, 'precise')} on={!!deskOf(p.v).precise} onChange={() => quietly(p.v.id, '/precise')} />
 
@@ -221,6 +233,7 @@ export function Modes(p: { v: View }) {
 				<IconButton icon="x" label="Close" onClick={() => setOverlay('')} />
 			</header>
 			<Show when={st().sessionId} fallback={<p class="empty">Starting omp…</p>}>
+				<AgentChoice v={v} />
 				<section>
 					<h3>Approvals</h3>
 					<Choice

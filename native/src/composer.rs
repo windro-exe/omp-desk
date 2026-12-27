@@ -163,7 +163,7 @@ pub fn on(v: &View, key: &str) -> bool {
 }
 fn modes(kit: &mut Kit, v: &View) -> Vec<String> {
     [(v.vibe(), "Vibe"), (on(v, "planModeEnabled"), "Plan"), (v.told()["precise"] == true, "Precise"), (on(v, "advisorEnabled"), "Advisor"), (v.st["fastModeActive"].as_bool().unwrap_or(on(v, "fastModeEnabled")), "Fast"), (on(v, "slowModeEnabled"), "Slow"), (on(v, "computerActive"), "Computer")]
-        .into_iter().filter(|m| m.0).map(|m| m.1.to_string()).chain(crate::plugs::added(kit).switches.iter().filter(|s| v.status.get(&s.status).is_some_and(|t| !t.is_empty())).map(|s| s.name.clone())).collect()
+        .into_iter().filter(|m| m.0).map(|m| m.1.to_string()).chain(crate::role::now(v)).chain(crate::plugs::added(kit).switches.iter().filter(|s| v.status.get(&s.status).is_some_and(|t| !t.is_empty())).map(|s| s.name.clone())).collect()
 }
 /// The model of the session: what omp says, or what the file says before omp runs. Never another model's name, such as the advisor's.
 pub fn model_of(v: &View) -> String {
@@ -961,6 +961,9 @@ fn page(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, tab: &
             rows.push(("monitor", "Computer", "Sees and uses your screen", on(v, "computerActive"), None));
             let built_in = rows.len();
             rows.extend(own.switches.iter().zip(&says).map(|(f, say)| (f.icon.as_str(), f.name.as_str(), say.as_str(), v.status.get(&f.status).is_some_and(|t| !t.is_empty()), None)));
+            crate::role::of_session(ui, kit, v, w, 140.0, None);
+            let (_, r) = ui.allocate_space(vec2(w, 13.0));
+            ui.painter().hline(r.x_range().shrink(12.0), r.center().y - 2.0, Stroke::new(1.0, look.wash));
             for (n, pair) in rows.chunks(2).enumerate() {
                 let (_, r) = ui.allocate_space(vec2(w, 56.0));
                 for (i, (icon, name, text, is, off)) in pair.iter().enumerate() {

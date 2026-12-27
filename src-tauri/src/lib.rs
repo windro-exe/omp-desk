@@ -1,4 +1,6 @@
 #[cfg(desktop)]
+mod agents;
+#[cfg(desktop)]
 mod host;
 #[cfg(desktop)]
 mod link;

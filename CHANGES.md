@@ -7,6 +7,7 @@ The release script puts the list of a version into the update page of both apps.
 - A picture you paste, drop or attach stands in your text, where you put it, as a small chip with the picture on it. You can write before, between and after pictures, as in omp's terminal, and omp learns which one you mean.
 - Pressing the chip shows the picture large. Only its cross, or deleting it like a letter, takes it out.
 - Messages you take back to edit keep their pictures.
+- Your own agents, on the computer: write one with its own instructions, and if you like its own model, effort, tools, skills and commands it may not run. Choose it on the start screen or under Modes, on the phone too; in the terminal it is /agent. It takes the place of omp's own role.
 
 ## 0.7.2 (27 December 2026)
 

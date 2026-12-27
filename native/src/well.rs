@@ -736,7 +736,7 @@ pub fn session(ui: &mut Ui, kit: &mut Kit, v: &View, w: f32) -> bool {
     facts.extend(v.git["branch"].as_str().map(|b| ("Branch".into(), b.into(), Some("changes"))));
     facts.extend(v.stats["cost"].as_f64().filter(|c| *c > 0.0).map(|c| ("Cost so far".into(), money(c), None)));
     facts.extend(v.st["tokensPerSecond"].as_f64().filter(|c| *c > 0.0).map(|c| ("Speed".into(), format!("{} tokens a second", c.round()), None)));
-    let own: Vec<_> = v.status.iter().filter(|(k, _)| *k != VIBE && *k != DESK && !known.switches.iter().any(|s| s.status == **k)).filter_map(|(_, t)| {
+    let own: Vec<_> = v.status.iter().filter(|(k, _)| *k != VIBE && *k != DESK && *k != "main-agents" && !known.switches.iter().any(|s| s.status == **k)).filter_map(|(_, t)| {
         let t = strip(t);
         let t = t.trim();
         (!t.is_empty()).then(|| t.split_once(": ").filter(|x| x.0.chars().count() <= 24).map_or(("Extension".to_string(), t.to_string(), None), |x| (x.0.into(), x.1.into(), None)))

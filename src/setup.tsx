@@ -6,7 +6,7 @@ import { Logo, logoOf } from './dots'
 import { settle } from './marks'
 import { twins, type Listed } from './Models'
 import { prefs, setPref, type Prefs } from './prefs'
-import { act, ask, command, newSession, prompt, quietly, recentFolders, setEditorText, setView, state, toast, toggleVibe, type Image } from './store'
+import { act, agents, ask, command, newSession, prompt, quietly, recentFolders, setEditorText, setView, state, toast, toggleVibe, useAgent, type Image } from './store'
 import { compact, Icon, rank } from './ui'
 
 /** The ways of working exclude each other in omp, so one is chosen. `ask` is the headline. */
@@ -46,6 +46,15 @@ export const levels = () => { const l = (model()?.thinking ?? []).filter(x => x 
 /** The level this model can do that comes nearest to the wanted one. */
 export const effort = () => { const want = level() || String(state.settings?.defaultThinkingLevel?.value ?? 'high'); return levels().includes(want) ? want : levels().at(-1) ?? 'off' }
 export const where = () => cwd() || recentFolders()[0] || state.home
+/** Empty for omp itself. */
+export const [agent, setAgent] = createSignal('')
+/** An agent's model and effort show here and can still be changed; those of the agent before go with it. */
+export const pickAgent = (name: string) => {
+	const [old, now] = [agent(), name].map(n => agents().find(a => a.name === n))
+	if (now?.model || picked() === (old?.model ?? '')) setPicked(now?.model ?? '')
+	if (now?.effort || level() === (old?.effort ?? '')) setLevel(now?.effort ?? '')
+	setAgent(name)
+}
 export const pickModel = (m: Listed) => setPicked(m.selector)
 export const fetchModels = async () => models().length || setModels(((await ask('models')) as (Listed & { kind?: string })[]).filter(m => m.kind === 'chat'))
 
@@ -54,13 +63,16 @@ export function start(carry: () => void) {
 	if (!ready()) return
 	const [said, i] = settle(text().trim(), images())
 	const [x, m, how, to, extra] = [extras(), picked() && model(), mode().id, level() && effort(), SWITCHES().filter(s => switches().includes(s.id))]
+	const who = agent()
 	const up = newSession(where())
 	const id = state.current
 	carry()
-	setText(''), setImages([]), setExtras([]), setSwitches([]), setMode(MODES[0])
+	setText(''), setImages([]), setExtras([]), setSwitches([]), setMode(MODES[0]), pickAgent('')
 	act((async () => {
 		try {
 			await up
+			// First, so that a model or an effort chosen here goes before the agent's.
+			if (who) await useAgent(id, who)
 			if (m) await command(id, 'set_model', { provider: m.provider, modelId: m.id })
 			if (to) await command(id, 'set_thinking_level', { level: to })
 			if (how === 'vibe') await toggleVibe(id)

@@ -2,7 +2,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { added } from './addons'
 import { asText, atMarks, Attach, Attached, Chips, filesIn, onDropped, readImages, type Extra } from './Attach'
-import { AddedRows, ModeRow, PreciseRow, VibeRow } from './Commands'
+import { AddedRows, AgentChoice, ModeRow, PreciseRow, VibeRow } from './Commands'
 import { Models } from './Models'
 import { Limits } from './Overlays'
 import { animate, Presence } from './motion'
@@ -12,7 +12,7 @@ import { Dial, Dots, Halftone, LEVELS, MAGIC, Magic, share, TRAY, wordDoes } fro
 import { numbering } from './listing'
 import { marks, settle, shift, strip as unmarked } from './marks'
 import { prefs, setPref, type Prefs } from './prefs'
-import { act, busy, command, deskOf, dictation, editorText, ensure, nameOf, prompt, rpc, set, setDictation, setEditorText, setView, state, toast, DESK, VIBE, vibeOn, wide, type Image, type View } from './store'
+import { act, agentOf, busy, command, deskOf, dictation, editorText, ensure, nameOf, prompt, rpc, set, setDictation, setEditorText, setView, state, toast, DESK, VIBE, vibeOn, wide, type Image, type View } from './store'
 import { compact, Icon, IconButton, mention, money, rank, strip } from './ui'
 import { keepUp, lookUp, planFor, polling, reports, span, spent } from './usage'
 import { press, vim, type Vim } from './vim'
@@ -22,7 +22,7 @@ const usedOf = (v: View) => v.st?.contextUsage?.percent ?? 0
 const modesOf = (v: View) => {
 	const s = v.st ?? {}
 	// Goal and loop have a line of their own above the box.
-	return [[vibeOn(v), 'Vibe'], [s.planModeEnabled, 'Plan'], [deskOf(v).precise, 'Precise'], [s.advisorEnabled, 'Advisor'], [s.fastModeActive ?? s.fastModeEnabled, 'Fast'], [s.slowModeEnabled, 'Slow'], [s.computerActive, 'Computer'], ...added().switches.map(x => [v.status[x.status], x.name])].filter(m => m[0]).map(m => m[1] as string)
+	return [[vibeOn(v), 'Vibe'], [s.planModeEnabled, 'Plan'], [deskOf(v).precise, 'Precise'], [s.advisorEnabled, 'Advisor'], [s.fastModeActive ?? s.fastModeEnabled, 'Fast'], [s.slowModeEnabled, 'Slow'], [s.computerActive, 'Computer'], [agentOf(v), agentOf(v)], ...added().switches.map(x => [v.status[x.status], x.name])].filter(m => m[0]).map(m => m[1] as string)
 }
 
 /** The plan behind the model of this session, when its provider reports one. */
@@ -113,13 +113,14 @@ function Well(p: { v: View; tab?: BoxTab; attach: () => JSX.Element }) {
 	}))
 	const st = () => p.v.st ?? {}
 	const slash = (line: string) => prompt(p.v.id, line, [])
-	const notes = () => Object.entries(p.v.status).filter(([k]) => k !== VIBE && k !== DESK && !added().switches.some(s => s.status === k)).map(([, t]) => strip(t ?? '').trim()).filter(Boolean)
+	const notes = () => Object.entries(p.v.status).filter(([k]) => k !== VIBE && k !== DESK && k !== 'main-agents' && !added().switches.some(s => s.status === k)).map(([, t]) => strip(t ?? '').trim()).filter(Boolean)
 	const Pages: Record<BoxTab, () => JSX.Element> = {
 		attach: () => p.attach(),
 		model: () => <Models v={p.v} />,
 		effort: () => <Dial levels={st().thinkingLevels ?? ['off']} value={st().configuredThinkingLevel ?? st().thinkingLevel ?? 'off'} now={st().thinkingLevel} onPick={level => act(command(p.v.id, 'set_thinking_level', { level }))} />,
 		modes: () => (
 			<>
+				<AgentChoice v={p.v} />
 				<ul class="mode-grid">
 					<ModeRow icon="clipboard-list" name="Plan" text="Read only until you approve" off={vibeOn(p.v) ? 'Not while Vibe is on' : deskOf(p.v).precise ? 'Not while Precise is on' : undefined} on={!!st().planModeEnabled} onChange={on => slash(`/plan ${on ? 'on' : 'off'}`)} />
 					<VibeRow v={p.v} text="omp directs, its workers do the work" />

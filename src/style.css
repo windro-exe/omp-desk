@@ -309,6 +309,11 @@ body.st-going .blank { visibility: hidden; }
 .st-part:enabled:hover, .st-part[aria-expanded=true] { color: var(--fg); background: var(--wash); }
 .st-part:active { transform: scale(.97); }
 .st-folder { justify-self: start; }
+.st-line:has(.st-agent) { grid-template-columns: 1fr auto auto 1fr; }
+.st-agent span { max-width: 100px; }
+.st-agent.own svg { color: var(--accent); }
+.agent-choice { margin-bottom: 14px; }
+.agent-choice h3 { margin: 0 0 8px; font-size: 14px; font-weight: 540; }
 .st-effort { justify-self: end; display: flex; align-items: center; min-width: 0; }
 .st-effort .st-part { justify-content: flex-end; }
 .st-moons { display: flex; align-items: center; height: 38px; margin-right: -4px; border-radius: 12px; cursor: pointer; touch-action: none; }
@@ -1592,6 +1597,7 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 	.st-modes { width: 100%; justify-content: safe center; }
 	.st-modes button { padding: 0 13px; }
 	.st-line { grid-template-columns: 1fr auto; padding: 0; margin-top: 6px; }
+	.st-line:has(.st-agent) { grid-template-columns: minmax(0, 1fr) auto minmax(0, auto); }
 	.st-effort { grid-column: 1 / -1; justify-self: stretch; justify-content: space-between; }
 	.st-moons { flex: 0 1 270px; justify-content: space-between; margin: 0; }
 	.st-moons svg { margin: 0 7px; }

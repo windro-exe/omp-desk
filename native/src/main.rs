@@ -32,6 +32,7 @@ mod plugs;
 mod prefs;
 mod providers;
 mod read;
+mod role;
 mod sample;
 mod settings;
 #[cfg(windows)]
@@ -47,6 +48,8 @@ mod update;
 mod vim;
 mod well;
 // The engine both apps share.
+#[path = "../../src-tauri/src/agents.rs"]
+mod agents;
 #[path = "../../src-tauri/src/host.rs"]
 mod host;
 #[path = "../../src-tauri/src/link.rs"]
@@ -250,6 +253,9 @@ impl App {
                 }
                 if self.settings.guide.unsaved() {
                     lost.push("A file you changed in the instructions is not saved yet.".into());
+                }
+                if self.kept.role.as_ref().is_some_and(role::Draft::unsaved) {
+                    lost.push("An agent you are writing is not saved yet.".into());
                 }
                 if lost.is_empty() {
                     return self.act(ctx, d, "reload now");

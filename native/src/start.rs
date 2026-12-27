@@ -31,6 +31,7 @@ enum Pick {
     None,
     Model,
     Folder,
+    Agent,
 }
 pub struct Start {
     pub sky: Arc<Mutex<sky::Sky>>,
@@ -43,6 +44,8 @@ pub struct Start {
     /// Empty until chosen here: then omp starts with its own default.
     level: String,
     model: String,
+    /// Empty for omp itself.
+    agent: String,
     pick: Pick,
     find: String,
     pub text: String,
@@ -56,7 +59,7 @@ pub type Bag = Arc<Mutex<Vec<crate::attach::Take>>>;
 
 impl Start {
     pub fn new(colours: [[f32; 3]; 3]) -> Self {
-        Self { sky: Arc::new(Mutex::new(sky::Sky::new(colours))), mode: 0, since: -1.0, hold: 0.0, from: None, switches: vec![], level: String::new(), model: String::new(), pick: Pick::None, find: String::new(), text: String::new(), folder: String::new(), images: vec![], extras: vec![], desk: Rect::ZERO }
+        Self { sky: Arc::new(Mutex::new(sky::Sky::new(colours))), mode: 0, since: -1.0, hold: 0.0, from: None, switches: vec![], level: String::new(), model: String::new(), agent: String::new(), pick: Pick::None, find: String::new(), text: String::new(), folder: String::new(), images: vec![], extras: vec![], desk: Rect::ZERO }
     }
     fn model<'a>(&self, d: &'a Desk) -> Option<&'a Value> {
         let usual = d.settings["modelRoles"]["value"]["default"].as_str().unwrap_or_default();
@@ -80,6 +83,17 @@ impl Start {
         if !self.folder.is_empty() { self.folder.clone() } else { d.recent_folders().into_iter().next().unwrap_or_else(|| d.home.clone()) }
     }
 
+    /// An agent's model and effort show here and can still be changed; those of the agent before go with it.
+    fn take(&mut self, kit: &mut Kit, agent: String) {
+        let old = crate::role::brings(kit, &self.agent);
+        let new = crate::role::brings(kit, &agent);
+        for (mine, (old, new)) in [&mut self.model, &mut self.level].into_iter().zip(old.into_iter().zip(new)) {
+            if !new.is_empty() || *mine == old {
+                *mine = new;
+            }
+        }
+        self.agent = agent;
+    }
     fn start(&mut self, kit: &mut Kit, d: &Desk) {
         let (said, images) = crate::pics::settle(self.text.trim(), &std::mem::take(&mut self.images));
         kit.kept.placed.remove("");
@@ -92,6 +106,8 @@ impl Start {
             steps.push(("set_thinking_level", json!({ "level": self.effort(d) })));
         }
         let line = match how { "vibe" => Some("/vibe"), "plan" => Some("/plan on"), "precise" => Some("/precise"), _ => None };
+        let agent = self.agent.clone();
+        self.take(kit, String::new());
         let (cwd, switches, images, extras) = (self.cwd(d), std::mem::take(&mut self.switches), images, std::mem::take(&mut self.extras));
         self.text.clear();
         (self.mode, self.pick) = (0, Pick::None);
@@ -101,6 +117,10 @@ impl Start {
             h.run(async move {
                 let go = async {
                     me.ensure(&id).await?;
+                    // First, so that a model or an effort chosen here goes before the agent's.
+                    if !agent.is_empty() {
+                        crate::role::switch(&me, &id, &agent).await?;
+                    }
                     for (kind, args) in steps {
                         me.command(&id, kind, args).await?;
                     }
@@ -330,9 +350,21 @@ impl Start {
             self.pick = if self.pick == Pick::Folder { Pick::None } else { Pick::Folder };
         }
         let model = self.model(d).and_then(|m| m["name"].as_str()).map_or("Default model", |n| n.trim_start_matches("Claude ")).to_string();
-        let r = Rect::from_center_size(line.center(), vec2(wide(&p, &model, mid(14.0)).min(170.0) + 24.0, 38.0));
+        // Agent and model stand together in the middle of what the folder and the effort leave.
+        let agent = if self.agent.is_empty() { "omp".to_string() } else { self.agent.clone() };
+        let free = Rangef::new(r.max.x + 4.0, line.max.x - 96.0 - self.levels(d).len() as f32 * 20.0);
+        let aw = wide(&p, &agent, mid(14.0)).min(100.0) + 48.0;
+        let mw = (wide(&p, &model, mid(14.0)) + 24.0).min(194.0).min(free.span() - aw);
+        let r = Rect::from_min_size(pos2(free.center() - (aw + mw) / 2.0, line.min.y), vec2(aw, 38.0));
+        let (hit, c) = word(ui, r, "agent", &format!("Agent: {agent}"), self.pick == Pick::Agent);
+        art::icon(&p, "user-round", pos2(r.min.x + 20.0, r.center().y), 16.0, if self.agent.is_empty() { c } else { look.accent });
+        cut(&p, pos2(r.min.x + 36.0, r.center().y), &agent, mid(14.0), c, 100.0);
+        if hit {
+            self.pick = if self.pick == Pick::Agent { Pick::None } else { Pick::Agent };
+        }
+        let r = Rect::from_min_size(pos2(r.max.x, line.min.y), vec2(mw, 38.0));
         let (hit, c) = word(ui, r, "model", &model, self.pick == Pick::Model);
-        cut(&p, pos2(r.min.x + 12.0, r.center().y), &model, mid(14.0), c, 170.0);
+        cut(&p, pos2(r.min.x + 12.0, r.center().y), &model, mid(14.0), c, mw - 24.0);
         if hit {
             self.pick = if self.pick == Pick::Model { Pick::None } else { Pick::Model };
             self.find.clear();
@@ -441,6 +473,17 @@ impl Start {
                     self.pick = Pick::None;
                 }
             }
+            Pick::Agent => match crate::role::choose(ui, kit, &self.agent, w, 224.0) {
+                Some(crate::role::Act::Use(name)) => {
+                    self.take(kit, name);
+                    self.pick = Pick::None;
+                }
+                Some(crate::role::Act::Edit(name)) => {
+                    crate::role::open(kit, &name, None);
+                    self.pick = Pick::None;
+                }
+                None => {}
+            },
             _ => {
                 let mut all = d.recent_folders();
                 if !all.iter().any(|f| f == &d.home) {
