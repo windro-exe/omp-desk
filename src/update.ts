@@ -1,7 +1,7 @@
 // Updates of the phone app. The app around this page fetches and checks them; here they are asked for and told about.
 import { createSignal } from 'solid-js'
 import { setOverlay, setPlace } from './panel'
-import { toast } from './store'
+import { state, toast } from './store'
 
 export type News = { v: string; shell: number; date: string; notes: string[]; files: Record<string, [number, string]> }
 type Told = { version: string; built: string; shell: number; step: 'idle' | 'check' | 'get' | 'ready' | 'failed'; done: number; total: number; error: string; bad: string; news: News | null }
@@ -53,7 +53,8 @@ export async function watchUpdates() {
 	const tell = async () => {
 		await look()
 		const v = offered() ? told()!.news!.v : ''
-		if (v && v !== said) toast(`omp desk ${said = v} is here. Tap to see what is new.`, 'info', { run: () => (setPlace('updates'), setOverlay('settings')) })
+		// The page that connects has a button of its own for it.
+		if (v && v !== said && state.link !== 'unpaired') toast(`omp desk ${said = v} is here. Tap to see what is new.`, 'info', { run: () => (setPlace('updates'), setOverlay('settings')) })
 	}
 	// GitHub cannot call the phone, so it is asked often until there is something new; a look must not come in the way of a press on Update.
 	const due = () => !document.hidden && Date.now() - looked() > (offered() ? 6 * 3600e3 : 290e3) && tell()

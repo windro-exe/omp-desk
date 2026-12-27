@@ -120,6 +120,8 @@ struct App {
     /// The first steps, or the last one.
     setup: Option<setup::Setup>,
     /// Only the setup so far: another omp desk may be running beside it.
+    /// Whether the window was measured against the screen.
+    fits: bool,
     guest: bool,
 }
 
@@ -176,6 +178,7 @@ impl App {
             drive: drive::Drive::new(),
             setup: step.map(|s| setup::Setup::new(s, &cc.egui_ctx)),
             guest,
+            fits: false,
         }
     }
     /// Everything the app can do by a key or from the palette.
@@ -382,6 +385,17 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         let (front, closing) = ctx.input(|i| (i.raw.focused && i.viewport().visible() != Some(false), i.viewport().close_requested()));
         self.app.front.store(front, Ordering::Relaxed);
+        // On a small or much enlarged screen the usual size would hang over its edges.
+        if !self.fits && ctx.cumulative_frame_nr() > 2 && let Some((all, now)) = ctx.input(|i| i.viewport().monitor_size.zip(i.viewport().inner_rect)) {
+            self.fits = true;
+            // The taskbar takes about 48.
+            if all.x > 1.0 && (now.width() > all.x || now.height() > all.y - 48.0) {
+                let size = (vec2(all.x, all.y - 48.0) * 0.88).max(vec2(760.0, 520.0));
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(((vec2(all.x, all.y - 48.0) - size) / 2.0).max(Vec2::ZERO).to_pos2()));
+                hold::full(true);
+            }
+        }
         #[cfg(windows)]
         {
             if tray::QUIT.load(Ordering::Relaxed) {
@@ -896,11 +910,13 @@ fn beacon(ui: &mut Ui, kit: &mut Kit, d: &Desk, stage: Rect, chat: bool, ended: 
     let id = Id::unique("beacon");
     let up = ui.ctx().animate_bool_with_time_and_easing(id, news.is_some(), if kit.moving { 0.3 } else { 0.0 }, emath::easing::back_out);
     let Some(t) = news else { return false };
+    // Under the title and the line of messages, which stay in reach.
+    let top = if chat { 76.0 } else { 14.0 };
     let name = side::tab_title(d, t);
     let does = t.asks.first().map_or_else(|| "Finished".to_string(), |a| strip(a["title"].as_str().unwrap_or("Needs your answer")).lines().next().unwrap_or_default().to_string());
     let p = ui.ctx().layer_painter(LayerId::new(Order::Middle, id));
     let w = (wide(&p, &name, mid(14.0)).max(wide(&p, &does, sans(12.25))) + 140.0).min(560.0).min(stage.width() - 150.0);
-    let r = Rect::from_min_size(pos2(stage.center().x - w / 2.0, 4.0 - 60.0 * (1.0 - up)), vec2(w, 46.0));
+    let r = Rect::from_min_size(pos2(stage.center().x - w / 2.0, top - (top + 56.0) * (1.0 - up)), vec2(w, 46.0));
     let mut hit = false;
     Area::new(id).order(Order::Middle).fixed_pos(r.min).show(ui.ctx(), |ui| {
         ui.allocate_rect(r, Sense::hover());
@@ -1086,7 +1102,10 @@ fn frame(ui: &mut Ui, kit: &Kit, window: Rect) {
         // Windows' sign for it has the window in front at the lower left.
         art::turned(ui.painter(), icon, r.center(), 13.0, if res.hovered() && i == 0 { Color32::WHITE } else { look.ink2 }, if icon == "copy" { std::f32::consts::FRAC_PI_2 } else { 0.0 });
         if res.clicked() {
-            ctx.send_viewport_cmd(does);
+            match does {
+                ViewportCommand::Maximized(on) => hold::full(on),
+                does => ctx.send_viewport_cmd(does),
+            }
         }
     }
     if let Some(q) = ctx.input(|i| i.pointer.hover_pos()).filter(|_| !full) {

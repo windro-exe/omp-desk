@@ -3,7 +3,7 @@
 //! and the window would trail behind the hand by what the hand moved in that time.
 use eframe::egui::{Context, CursorIcon, Id, Pos2, Rect, Sense, Ui};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use windows_sys::Win32::{
     Foundation::*,
     System::Threading::GetCurrentThreadId,
@@ -12,10 +12,12 @@ use windows_sys::Win32::{
 
 /// What lies under the pointer, in Windows' own numbers; 0 is anything of ours.
 static UNDER: AtomicU32 = AtomicU32::new(0);
+static WINDOW: AtomicUsize = AtomicUsize::new(0);
 
 /// Listens to the presses on the window.
 pub fn start(of: &impl HasWindowHandle) {
     if let Ok(RawWindowHandle::Win32(w)) = of.window_handle().map(|h| h.as_raw()) {
+        WINDOW.store(w.hwnd.get() as usize, Ordering::Relaxed);
         // SAFETY: the window is alive and belongs to this thread; `hear` never lets go of anything.
         unsafe { SetWindowSubclass(w.hwnd.get() as HWND, Some(hear), 1, 0) };
     }
@@ -48,6 +50,11 @@ unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM, _: usize, 
     }
 }
 
+/// By way of winit the window can end up over the edges of the screen, full in name only.
+pub fn full(on: bool) {
+    // SAFETY: a message to our own window; one that is gone takes none.
+    unsafe { PostMessageW(WINDOW.load(Ordering::Relaxed) as HWND, WM_SYSCOMMAND, if on { SC_MAXIMIZE } else { SC_RESTORE } as WPARAM, 0) };
+}
 /// Whether the window is being moved or sized right now.
 pub fn held() -> bool {
     // SAFETY: the structure is numbers and handles, for which zero is fine, and its size is given.

@@ -5,6 +5,8 @@ The release script puts the list of a version into the update page of both apps.
 ## 0.7.4 (27 December 2026)
 
 - A new version shows up by itself within about five minutes while the app is open, and says so. On the computer it comes as a Windows notification when omp desk is not in front.
+- The window no longer hangs over the edges of a small or much enlarged screen: it opens full there, and the button for it fills the screen exactly.
+- The message about another session stands under the title instead of at the edge of the window.
 
 ## 0.7.3 (27 December 2026)
 
