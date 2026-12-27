@@ -7,6 +7,8 @@ The release script puts the list of a version into the update page of both apps.
 - A new version shows up by itself within about five minutes while the app is open, and says so. On the computer it comes as a Windows notification when omp desk is not in front.
 - The window no longer hangs over the edges of a small or much enlarged screen: it opens full there, and the button for it fills the screen exactly.
 - The message about another session stands under the title instead of at the edge of the window.
+- Thoughts stay inside their grey box, on the computer and the phone. The box opens by itself while omp thinks and shows the newest lines, press them to read all of it. Closed, its line shows the sentence omp has got to. It folds when omp answers, but not while you read further up.
+- On the phone, a new message no longer pulls you to the end while you read further up.
 
 ## 0.7.3 (27 December 2026)
 

@@ -235,6 +235,12 @@ fn parts(calls: impl Iterator<Item = (String, String, bool)>) -> Vec<Part> {
     out
 }
 
+/// The sentence a thought has got to, for a line that has no room for more. One that has only just begun brings the one before it.
+fn newest(text: &str) -> String {
+    let t = text.trim();
+    let from = t.match_indices(['.', '?', '!', '\n']).filter(|(i, m)| *m == "\n" || t[i + 1..].starts_with(char::is_whitespace)).map(|(i, _)| i + 1).filter(|i| t[*i..].trim().chars().count() >= 12).last().unwrap_or(0);
+    t[from..].split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect()
+}
 /// What a row of the transcript needs to know about the rest.
 struct Talk<'a> {
     v: &'a View,
@@ -305,11 +311,36 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, lead: (usize, usize), list: &[(us
     };
     // By where it begins, which stays while more steps join: what you opened does not shut under your eyes.
     let key = format!("steps {}:{}", t.v.convo.items[lead.0].at, lead.1);
-    let open = kit.is_open(&key, false);
+    let set = kit.kept.open.get(&key).copied();
+    let open = set == Some(true);
+    // While omp is at these steps its newest thought stands below them, through the tools between two thoughts too, so the page
+    // moves once and not for each of them. It goes when omp goes on to something else, or once a reader further up is back.
+    let mused = list.iter().rfind(|s| !thought(**s).trim().is_empty()).copied();
+    let end = list[list.len() - 1];
+    let at_it = now.is_some() || t.v.busy() && t.v.convo.items.iter().enumerate().skip(end.0).all(|(i, x)| match &x.kind {
+        // The next message may have begun with nothing in it yet.
+        Kind::Assistant { blocks, .. } => blocks.iter().skip(if i == end.0 { end.1 } else { 0 }).all(|b| is_step(Some(b), t.tools, t.thinking)),
+        _ => false,
+    });
+    let lives = set.is_none() && t.thinking == "live" && mused.is_some();
+    if lives && at_it && kit.kept.away {
+        kit.kept.held.insert(key.clone());
+    }
+    let peek = lives && (at_it || kit.kept.held.contains(&key));
     // Thinking is only named when there was nothing else. Opened, its words stand below.
+    let mut after = String::new();
     if said.is_empty() {
-        let first = thought(now.unwrap_or(list[0])).trim().lines().next().unwrap_or_default().chars().take(160).collect();
-        said.push(Part { name: "thought".into(), on: vec![if now.is_some() || open { String::new() } else { first }], n: 1, failed: false });
+        let first = match now {
+            _ if open || peek => String::new(),
+            Some(_) if t.thinking == "closed" => String::new(),
+            Some(s) => newest(&thought(s)),
+            None => thought(list[0]).trim().lines().next().unwrap_or_default().chars().take(160).collect(),
+        };
+        let n = list.iter().filter(|s| call(**s).is_some()).count();
+        if n > 0 {
+            after = format!("after {n} step{}", if n == 1 { "" } else { "s" });
+        }
+        said.push(Part { name: "thought".into(), on: vec![first], n: 1, failed: false });
     }
 
     let (_, r) = ui.allocate_space(vec2(t.w, 38.0));
@@ -322,13 +353,13 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, lead: (usize, usize), list: &[(us
         None => list.iter().map(|s| card::took(run(*s))).sum(),
     };
     let time = if ms > 1000.0 || now.is_some() && ms >= 1000.0 { duration(ms).replace(if now.is_some() { ".0" } else { "\0" }, "") } else { String::new() };
-    arrow(ui, pos2(right - 6.0, y), open, hit.id, if hit.hovered() { look.fg } else { look.ink3 });
+    arrow(ui, pos2(right - 6.0, y), open || peek, hit.id, if hit.hovered() { look.fg } else { look.ink3 });
     let time_w = ui.painter().text(pos2(right - 20.0, y), Align2::RIGHT_CENTER, &time, sans(12.25), look.ink3).width();
 
     const FONT: f32 = 13.6;
     let size = |ui: &Ui, text: &str| if text.is_empty() { 0.0 } else { wide(ui.painter(), text, sans(FONT)) + 7.0 };
     let word = |p: &Part| if p.name == "thought" { if now.is_some() { "Thinking".into() } else { "Thought".into() } } else { card::title(&p.name, now.is_some()) };
-    let need = |ui: &Ui, p: &Part, rest: usize| 23.0 + size(ui, &word(p)) + size(ui, &p.on[0]).min(280.0) + size(ui, &p.more(rest)) + if p.failed { size(ui, "failed") } else { 0.0 } + 14.0;
+    let need = |ui: &Ui, p: &Part, rest: usize| 23.0 + size(ui, &word(p)) + size(ui, &p.on[0]).min(280.0) + size(ui, &p.more(rest)) + size(ui, &after) + if p.failed { size(ui, "failed") } else { 0.0 } + 14.0;
     let room = right - 20.0 - time_w - 14.0 - (r.min.x + 40.0);
     // What does not fit is counted at the end. A failure is the last to go.
     let mut rest = 0;
@@ -340,7 +371,7 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, lead: (usize, usize), list: &[(us
     let end = x + room;
     let beat = now.map(|_| kit.beat());
     for (i, p) in said.iter().enumerate() {
-        let more = p.more(if i + 1 == said.len() { rest } else { 0 });
+        let more = if after.is_empty() { p.more(if i + 1 == said.len() { rest } else { 0 }) } else { after.clone() };
         let ink = if p.failed { look.bad } else { look.ink2 };
         art::work(ui.painter(), pos2(x + 7.5, y), if p.failed { "failed" } else { &p.name }, if beat.is_some() { look.accent } else { ink }, beat);
         x = ui.painter().text(pos2(x + 23.0, y), Align2::LEFT_CENTER, word(p), sans(FONT), ink).max.x + 7.0;
@@ -358,7 +389,7 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, lead: (usize, usize), list: &[(us
         x += 14.0;
     }
     if hit.clicked() {
-        kit.turn(&key, !open);
+        kit.turn(&key, !(open || peek));
     }
     unfold(ui, kit, &key, open, t.w, |ui, kit| {
         let at = ui.cursor().min;
@@ -370,24 +401,40 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, lead: (usize, usize), list: &[(us
         let tall = c.cursor().min.y - at.y + 6.0;
         ui.allocate_space(vec2(t.w, tall));
     });
+    let below = format!("{key} now");
+    unfold(ui, kit, &below, peek, t.w, |ui, kit| if let Some(s) = mused {
+        let full = crate::theme::blend(look.bg, look.lift, 0.75);
+        if glimpse(ui, kit, &below, &thought(s), now == Some(s), 25.0, t.w, full) {
+            kit.turn(&key, true);
+        }
+    });
     let end = ui.cursor().min.y;
     if open || end > plate.max.y || hit.hovered() {
         ui.painter().set(under, Shape::rect_filled(plate.with_max_y(end.max(plate.max.y)), 12.0, crate::theme::blend(look.bg, look.lift, 0.75)));
     }
-    // A thought can be read as it comes, and stays while you read further up.
-    if !open && t.thinking == "live" {
-        for s in list.iter().filter(|s| matches!(block(**s), Block::Thinking(_))) {
-            let id = format!("{}:{}", t.v.convo.items[s.0].at, s.1);
-            let live = going(s);
-            if live && kit.kept.away {
-                kit.kept.held.insert(id.clone());
-            }
-            if live || kit.kept.held.contains(&id) {
-                musing(ui, kit, &thought(*s), live, (t.w - 40.0).min(520.0));
-                ui.add_space(8.0);
-            }
-        }
+}
+/// The last lines of a thought, under the line it belongs to. True when it was pressed, to read all of it.
+#[allow(clippy::too_many_arguments)]
+fn glimpse(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, left: f32, w: f32, ground: Color32) -> bool {
+    const TALL: f32 = 8.0 * 21.0;
+    let (wide, text) = (w - 52.0 - left, text.trim());
+    // Whole paragraphs from the end, more than fit: a line then never breaks at another word because the start moved.
+    let mut lines = 0.0;
+    let from = text.rmatch_indices('\n').map(|(i, _)| i + 1).chain([0]).scan(text.len(), |end, i| { let len = text[i..*end].len(); *end = i; Some((i, len)) }).find(|(_, len)| { lines += (*len as f32 * 6.0 / wide).ceil().max(1.0); lines > 14.0 }).map_or(0, |f| f.0);
+    let id = format!("{key} text");
+    let all = kit.kept.tall.get(&id).map_or(TALL, |t| t.1);
+    let tall = all.min(TALL);
+    let (_, r) = ui.allocate_space(vec2(w, tall + 12.0));
+    let r = r.with_max_y(r.min.y + tall);
+    let mut c = ui.new_child(UiBuilder::new().id_salt(&id).max_rect(Rect::from_min_size(r.min + vec2(left, tall - all), vec2(w - left, f32::INFINITY))));
+    c.set_clip_rect(ui.clip_rect().intersect(r));
+    let top = c.cursor().min.y;
+    musing(&mut c, kit, &text[from..], live, wide);
+    kit.kept.tall.insert(id, (0, c.cursor().min.y - top));
+    if all > TALL || from > 0 {
+        fade(ui.painter(), Rect::from_min_max(pos2(r.min.x + left + 40.0, r.min.y), pos2(r.max.x, r.min.y + 30.0)), ground, false);
     }
+    press(ui, r.with_min_x(r.min.x + left + 40.0), ("glimpse", key), "Read the whole thought").on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
 /// What omp turns over in its head: a question, code, itself, an idea. Its dots keep rearranging themselves.
@@ -418,9 +465,13 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
     }
     let look = kit.look;
     let id = format!("card {key}");
+    // Nor does it fold under the eyes of someone who reads further up.
+    if mode == "live" && live && kit.kept.away {
+        kit.kept.held.insert(key.into());
+    }
     let held = mode == "live" && kit.kept.held.contains(key);
     let bare = text.replace("**", "");
-    let wide = (w - 40.0).min(520.0);
+    let wide = w - 52.0;
     if row == card::Row::Only {
         // It stays open when more steps join it.
         kit.kept.open.insert(id, true);
@@ -433,6 +484,9 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
         return;
     }
     let open = kit.is_open(&id, mode == "open" || mode == "live" && live || held);
+    let peek = row == card::Row::Own && mode != "open" && open && !kit.kept.open.contains_key(&id);
+    let under = ui.painter().add(Shape::Noop);
+    let ground = crate::theme::blend(look.bg, look.lift, 0.75);
     let (_, r) = ui.allocate_space(vec2(w, 36.0));
     let y = r.center().y;
     let hit = press(ui, r.with_min_x(r.min.x + 34.0), key, "Thought");
@@ -449,12 +503,24 @@ fn thinking(ui: &mut Ui, kit: &mut Kit, key: &str, text: &str, live: bool, mode:
     if !open {
         return;
     }
-    if live || held {
-        musing(ui, kit, &bare, live, wide);
-    } else {
-        reply(ui, kit, text, 40.0, wide, card::note_ink(look), place);
+    if bare.trim().is_empty() {
+        return;
     }
-    ui.add_space(12.0);
+    if peek {
+        if glimpse(ui, kit, &id, &bare, live, 0.0, w, ground) {
+            kit.turn(&id, true);
+        }
+    } else {
+        if live || held {
+            musing(ui, kit, &bare, live, wide);
+        } else {
+            reply(ui, kit, text, 40.0, wide, card::note_ink(look), place);
+        }
+        ui.add_space(12.0);
+    }
+    if row == card::Row::Own {
+        ui.painter().set(under, Shape::rect_filled(r.with_max_y(ui.cursor().min.y).expand2(vec2(10.0, 0.0)), 12.0, ground));
+    }
 }
 /// A thought as it comes.
 fn musing(ui: &mut Ui, kit: &mut Kit, bare: &str, live: bool, wide: f32) {
@@ -1412,6 +1478,13 @@ mod tests {
         let p = parts([call("read", "a.rs", false), call("bash", "npm test", true), call("read", "b.rs", false), call("bash", "npm test", false), call("bash", "npm test", false)].into_iter());
         assert_eq!(p.iter().map(|p| (p.name.as_str(), p.more(0), p.failed)).collect::<Vec<_>>(), [("read", "and 1 more".into(), false), ("bash", String::new(), true), ("bash", "2 times".into(), false)]);
         assert_eq!(p[0].more(2), "and 3 more");
+    }
+    #[test]
+    fn a_line_shows_the_sentence_a_thought_has_got_to() {
+        assert_eq!(newest("I read the file. Now I look for\n the caller"), "Now I look for the caller");
+        assert_eq!(newest("I use v1.2 of it. Then"), "I use v1.2 of it. Then");
+        assert_eq!(newest("One is done.\n\nThe other one is still é"), "The other one is still é");
+        assert_eq!((newest(""), newest("hm")), (String::new(), "hm".into()));
     }
     #[test]
     fn the_last_words_are_the_answer() {

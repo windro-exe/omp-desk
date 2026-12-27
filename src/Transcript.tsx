@@ -8,7 +8,7 @@ import { Magic, Thought, Work } from './parts'
 import { copying, offer, quote, selecting, wordsOf } from './Names'
 import { moving, prefs } from './prefs'
 import { ShellCard } from './shell'
-import { Away, isStep, KIND, Notes, notesAt, onTheWay, runFrom, settle, Steps, type Note } from './sides'
+import { Away, Glimpse, isStep, KIND, Notes, notesAt, onTheWay, runFrom, settle, Steps, type Note } from './sides'
 import { act, ask, busy, command, loadOlder, reload, set, setEditorText, toast, wide, type View } from './store'
 import { Picture, ToolCard } from './tools'
 import { compact, Copy, duration, Icon, Menu, money, strip } from './ui'
@@ -84,16 +84,18 @@ function UserMessage(p: { v: View; item: Extract<Item, { k: 'user' }> }) {
 	)
 }
 
-function Thinking(p: { text: string; live: boolean; only?: boolean }) {
+function Thinking(p: { text: string; live: boolean; only?: boolean; within?: boolean }) {
 	const [touched, setTouched] = createSignal<boolean>()
 	const away = useContext(Away)
 	const self = createMemo<boolean>(was => prefs.thinking === 'open' || (prefs.thinking === 'live' && (p.live || (!!was && away()))))
 	// The line it is all of is its head. It stays open when more steps join it.
 	createEffect(() => p.only && setTouched(true))
 	const open = () => p.only || (touched() ?? self())
+	const peek = () => !p.within && prefs.thinking === 'live' && touched() === undefined && self()
+	const plain = () => p.text.replace(/\*\*/g, '')
 	return (
 		<Show when={p.text.trim() || p.live}>
-			<section class="tool thinking" classList={{ live: p.live, open: open() }}>
+			<section class="tool thinking" classList={{ live: p.live, open: open(), own: !p.within }}>
 				<Show when={!p.only}><button type="button" class="tool-head" aria-expanded={open()} onClick={() => setTouched(!open())}>
 					<Work name="thought" live={p.live} />
 					<b>{p.live ? 'Thinking' : 'Thought'}</b>
@@ -101,7 +103,7 @@ function Thinking(p: { text: string; live: boolean; only?: boolean }) {
 					<Icon name="chevron-down" size={13} class="turn" />
 				</button></Show>
 				<Show when={open()}>
-					<Show when={p.live || (away() && prefs.thinking === 'live' && self())} fallback={<Markdown text={p.text} class="thought" />}><Thought text={p.text.replace(/\*\*/g, '')} live={p.live} /></Show>
+					<Show when={p.live || (away() && prefs.thinking === 'live' && self())} fallback={<Markdown text={p.text} class="thought" />}><Show when={peek()} fallback={<Thought text={plain()} live={p.live} />}><Show when={p.text.trim()}><Glimpse text={plain()} live={p.live} onOpen={() => setTouched(true)} /></Show></Show></Show>
 				</Show>
 			</section>
 		</Show>
@@ -126,7 +128,7 @@ function AssistantMessage(p: { v: View; item: Extract<Item, { k: 'assistant' }>;
 						<Match when={isStep(b())}>
 							<Show when={run(i)}>{list => (
 								<Steps list={list()} v={p.v} card={(s, only) => (
-									<Show when={s().block.t === 'tool'} fallback={<Thinking only={only()} text={(s().block as any).text} live={!!s().item.live && s().at === s().item.blocks.length - 1} />}>
+									<Show when={s().block.t === 'tool'} fallback={<Thinking within only={only()} text={(s().block as any).text} live={!!s().item.live && s().at === s().item.blocks.length - 1} />}>
 										<ToolCard within only={only()} call={s().block as any} run={p.v.tools[(s().block as any).id]} live={busy(p.v) && s().item === p.v.items.findLast(x => x.k === 'assistant')} agents={p.v.agents} />
 									</Show>
 								)} />
@@ -285,7 +287,8 @@ export function Transcript(p: { v: View; cut?: number }) {
 	createEffect(on(() => p.v.id, (id, was) => id !== was && (setStuck(true), queueMicrotask(bottom))))
 	createEffect(on(() => p.v.sending.length, (n, was = 0) => n > was && (setStuck(true), queueMicrotask(() => bottom(true)))))
 	createEffect(() => stuck() && (inner.style.minHeight = ''))
-	createEffect(on(() => p.cut, cut => {
+	// By value: every new message works it out again, and must not take a reader to the end.
+	createEffect(on(createMemo(() => p.cut), cut => {
 		if (cut === undefined) return bottom()
 		const last = inner.querySelectorAll<HTMLElement>(':scope > [data-row]:not(.later) > .user')
 		last[last.length - 1]?.scrollIntoView({ block: 'start', behavior: moving() ? 'smooth' : 'instant' })

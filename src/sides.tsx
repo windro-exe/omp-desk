@@ -212,9 +212,22 @@ export function partsOf(calls: { name: string; on: string; failed: boolean }[]) 
 }
 export const more = (p: Part, rest = 0) => { const n = p.on.length - 1 + rest; return n ? `and ${n} more` : p.n > 1 ? `${p.n} times` : '' }
 
+/** The sentence a thought has got to, for a line that has no room for more. One that has only just begun brings the one before it. */
+export function newest(text: string) {
+	const t = text.trim()
+	const from = [...t.matchAll(/[.?!](?=\s)|\n/g)].map(m => m.index + 1).findLast(i => t.slice(i).trim().length >= 12) ?? 0
+	return t.slice(from).trim().replace(/\s+/g, ' ').slice(0, 160)
+}
+
+/** The last lines of a thought. A press opens all of it. */
+export const Glimpse = (p: { text: string; live: boolean; onOpen: () => void }) => (
+	<div class="glimpse" ref={el => createEffect(() => (p.text, el.classList.toggle('long', el.firstElementChild!.clientHeight > el.clientHeight)))} onClick={p.onOpen}><Thought text={p.text} live={p.live} /></div>
+)
+
 /** Steps that follow each other, as one line under the words they belong to. It opens to every one of them. */
 export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop, only: () => boolean) => JSX.Element }) {
-	const [open, setOpen] = createSignal(false)
+	const [set, setSet] = createSignal<boolean>()
+	const open = () => set() === true
 	const run = (s: Stop) => (s.block.t === 'tool' ? p.v.tools[s.block.id] : undefined)
 	const byKey = createMemo(() => new Map(p.list.map(s => [s.key, s])))
 	const going = (s: Stop) => s.block.t === 'tool'
@@ -222,18 +235,32 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop, only: ()
 		: !!s.item.live && s.at === s.item.blocks.length - 1
 	const now = createMemo(() => p.list.findLast(going))
 	const words = (s: Stop) => (s.block as { text: string }).text.replace(/\*\*/g, '').trim()
+	const thoughts = () => p.list.filter(s => s.block.t === 'thinking' && words(s))
+	/** omp is at these steps: at one of them, or between two. */
+	const atIt = createMemo(() => {
+		const end = p.list.at(-1)!
+		// The next message may have begun with nothing in it yet.
+		return !!now() || (busy(p.v) && p.v.items.slice(p.v.items.indexOf(end.item)).every(x => x.k === 'assistant' && x.blocks.slice(x === end.item ? end.at : 0).every(isStep)))
+	})
+	// While omp is at these steps its newest thought stands below them, through the tools between two thoughts too, so the page
+	// moves once and not for each of them. It goes when omp goes on to something else, or once a reader further up is back.
+	const away = useContext(Away)
+	const stays = createMemo<boolean>(was => atIt() || (was && away()), false)
+	const peek = () => set() === undefined && prefs.thinking === 'live' && stays() && thoughts().length > 0
+	const after = () => { const n = p.list.filter(s => s.block.t === 'tool').length; return n ? `after ${n} step${n === 1 ? '' : 's'}` : '' }
 	const said = createMemo(() => {
 		const calls = (now() ? [now()!] : p.list).filter(s => s.block.t === 'tool').map(s => {
 			const c = s.block as Extract<Block, { t: 'tool' }>
 			return { name: c.name, on: short(c), failed: run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode }
 		})
 		// Thinking is only named when there was nothing else. Opened, its words stand below.
-		return calls.length ? partsOf(calls) : [{ name: 'thought', on: [now() || open() ? '' : words(p.list[0]).split('\n')[0].slice(0, 160)], n: 1, failed: false }]
+		const first = () => (open() || peek() ? '' : !now() ? words(p.list[0]).split('\n')[0].slice(0, 160) : prefs.thinking === 'closed' ? '' : newest(words(now()!)))
+		return calls.length ? partsOf(calls) : [{ name: 'thought', on: [first()], n: 1, failed: false }]
 	})
 	/** What does not fit is counted at the end. A failure is the last to go. */
 	const shown = createMemo(() => {
 		const all = said()
-		if (all.length <= (wide() ? 3 : 1)) return all.map((part, i) => ({ part, more: more(part) }))
+		if (all.length <= (wide() ? 3 : 1)) return all.map((part, i) => ({ part, more: part.name === 'thought' ? after() : more(part) }))
 		const keep = wide() ? [...all].sort((a, b) => +b.failed - +a.failed).slice(0, 3).sort((a, b) => all.indexOf(a) - all.indexOf(b)) : [all.findLast(x => x.failed) ?? all.at(-1)!]
 		const rest = all.filter(x => !keep.includes(x)).reduce((n, x) => n + x.n, 0)
 		return keep.map((part, i) => ({ part, more: more(part, i === keep.length - 1 ? rest : 0) }))
@@ -244,12 +271,9 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop, only: ()
 		if (now()) { const from = run(now()!)?.started; return from ? Math.floor((clock() - from) / 1000) * 1000 : 0 }
 		return p.list.reduce((n, s) => { const r = run(s); return n + (r?.result?.details?.wallTimeMs ?? (r?.ended && r.started ? r.ended - r.started : 0)) }, 0)
 	}
-	// A thought can be read as it comes, and stays while you read further up.
-	const away = useContext(Away)
-	const kept = createMemo<string[]>(was => prefs.thinking !== 'live' ? [] : p.list.filter(s => s.block.t === 'thinking' && (going(s) || (away() && was.includes(s.key)))).map(s => s.key), [])
 	return (
-		<section class="work-box" classList={{ open: open() }}>
-			<button type="button" class="work-line" aria-expanded={open()} onClick={() => setOpen(!open())}>
+		<section class="work-box" classList={{ open: open() || peek() }}>
+			<button type="button" class="work-line" aria-expanded={open() || peek()} onClick={() => setSet(!(open() || peek()))}>
 				<Index each={shown()}>{x => (
 					<span class="work-part" classList={{ bad: x().part.failed, quiet: x().part.name === 'thought' }}>
 						<Work name={x().part.name} live={!!now()} failed={x().part.failed} />
@@ -264,7 +288,7 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop, only: ()
 			</button>
 			{/* By key, so a row keeps its place and its state while more of them come. */}
 			<Show when={open()}><div class="work-in"><For each={p.list.map(s => s.key)}>{k => { let was = byKey().get(k)!; return p.card(() => (was = byKey().get(k) ?? was), () => p.list.length === 1) }}</For></div></Show>
-			<Show when={!open()}><For each={kept()}>{k => <Show when={byKey().get(k)}>{s => <Thought text={words(s())} live={going(s())} />}</Show>}</For></Show>
+			<Show when={peek()}><Glimpse text={words(thoughts().at(-1)!)} live={going(thoughts().at(-1)!)} onOpen={() => setSet(true)} /></Show>
 		</section>
 	)
 }
