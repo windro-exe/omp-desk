@@ -1,7 +1,9 @@
 //! Formatted replies. `parts` reads Markdown into blocks, `job` sets one run of words, `colour` marks up code.
-use crate::theme::Look;
+use crate::{read::re, theme::Look};
 use eframe::egui::{Color32, FontFamily, FontId, Stroke, text::{LayoutJob, TextFormat}};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use regex_lite::Regex;
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Run {
@@ -30,7 +32,7 @@ pub struct Part {
     pub kind: Kind,
 }
 
-crate::read::re!(ADDRESS, "https?://[^\\s<>\"`]+");
+re!(ADDRESS, "https?://[^\\s<>\"`]+");
 /// Addresses that stand in the text as they are become links, without the signs of the sentence round them.
 fn linked(runs: Vec<Run>) -> Vec<Run> {
     let mut out = vec![];

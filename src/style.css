@@ -1774,6 +1774,10 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 .drum-box { position: relative; } .drum-box:empty { display: none; }
 .drum { position: relative; display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 18px; width: 100%; height: 92px; padding: 0 14px 0 12px; text-align: left; transition: height .45s var(--out); }
 .drum svg { width: 46px; height: 46px; fill: var(--accent); overflow: visible; animation: rise-moon .7s .55s var(--lively) backwards; } .drum .dark { fill: var(--ink3); opacity: .6; }
+/* The share of the step at work breathes, so a list that has just begun does not look dead. */
+.drum .next { animation: wax 2.4s ease-in-out infinite; } @keyframes wax { 0%, 100% { opacity: .2; } 50% { opacity: .9; } } [data-motion=off] .drum .next { opacity: .5; animation: none; }
+/* Nothing stands above the first or below the last: then the two that show are in the middle together. */
+.drum ol { transition: translate .6s var(--out); } .drum.first:not(.slim) ol { translate: 0 -15px; } .drum.last:not(.slim) ol { translate: 0 15px; }
 @keyframes rise-moon { from { transform: scale(.72) rotate(-24deg); } }
 .drum ol { position: relative; height: 100%; perspective: 600px; overflow: hidden; mask: linear-gradient(transparent, #000 34% 66%, transparent); }
 .drum li { position: absolute; inset: calc(50% - 15px) 0 auto; height: 30px; line-height: 30px; color: var(--ink3); backface-visibility: hidden; transform-origin: 0 50% -64px; transform: rotateX(calc(var(--d) * -25deg)); transition: transform .8s .4s var(--spring), color .4s .4s, opacity .3s .4s; }

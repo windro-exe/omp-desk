@@ -132,13 +132,24 @@ pub fn island(p: &Painter, mid: Pos2, size: f32, seed: &str, color: Color32, bus
 
 /// A small moon in halftone, lit as far as `k` says: 0 is new, 1 is full.
 pub fn moon(p: &Painter, mid: Pos2, size: f32, k: f32, dark: Color32, light: Color32) {
+    waxing(p, mid, size, k, (k, 0.0), dark, light);
+}
+/// The same, and what comes next, up to `next.0`, glows as strongly as `next.1` says.
+pub fn waxing(p: &Painter, mid: Pos2, size: f32, k: f32, next: (f32, f32), dark: Color32, light: Color32) {
     for i in 0..49 {
         let [x, y] = [i % 7, i / 7].map(|v| (v as f32 - 3.0) / 3.1);
         if x.hypot(y) > 1.08 {
             continue;
         }
-        let lit = x > (1.0 - 2.0 * k) * (1.1 - y * y).max(0.0).sqrt() - 1e-3;
-        p.circle_filled(mid + vec2((i % 7) as f32 - 3.0, (i / 7) as f32 - 3.0) * size / 7.0, if lit { 0.47 } else { 0.19 } * size / 7.0, if lit { light } else { dark });
+        let upto = |k: f32| x > (1.0 - 2.0 * k) * (1.1 - y * y).max(0.0).sqrt() - 1e-3;
+        let at = mid + vec2((i % 7) as f32 - 3.0, (i / 7) as f32 - 3.0) * size / 7.0;
+        let lit = if upto(k) { 1.0 } else if upto(next.0) { next.1 } else { 0.0 };
+        if lit < 1.0 {
+            p.circle_filled(at, 0.19 * size / 7.0, dark);
+        }
+        if lit > 0.0 {
+            p.circle_filled(at, (0.19 + 0.28 * lit) * size / 7.0, light.gamma_multiply(lit));
+        }
     }
 }
 

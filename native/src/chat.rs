@@ -1174,12 +1174,18 @@ pub fn drum(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Drum, bottom: f32, x: 
     let part = done as f32 / tasks.len() as f32;
     let y = r.center().y;
     let full = done == tasks.len();
-    art::moon(ui.painter(), pos2(x + 35.0, y), 46.0 - 20.0 * slim, ctx.animate_value_with_time(Id::unique(("drum moon", &v.id)), part, 0.5), look.ink3.gamma_multiply(0.6), if full { look.good } else { look.accent });
-    let count = if full { "All done".into() } else { format!("{done} of {}", tasks.len()) };
+    // The share of the step at work breathes, so a list that has just begun does not look dead.
+    let glow = if v.busy() && !full { 0.55 - 0.35 * (kit.beat() * 2.6).cos() } else { 0.0 };
+    let lit = ctx.animate_value_with_time(Id::unique(("drum moon", &v.id)), part, 0.5);
+    art::waxing(ui.painter(), pos2(x + 35.0, y), 46.0 - 20.0 * slim, lit, (lit + 1.0 / tasks.len() as f32, glow), look.ink3.gamma_multiply(0.6), if full { look.good } else { look.accent });
+    let count = if full { "All done".into() } else { format!("Step {} of {}", now + 1, tasks.len()) };
     let count_w = ui.painter().text(pos2(r.max.x - 14.0, y), Align2::RIGHT_CENTER, count, sans(12.25), look.ink3).width();
     let left = x + 76.0;
     let room = r.max.x - 14.0 - count_w - 18.0 - left;
     let p = ui.painter().with_clip_rect(r);
+    // The first has nothing above it and the last nothing below: then the two that show stand in the middle together.
+    let last = tasks.len() as f32 - 1.0;
+    let y = y + if last > 0.0 { 15.0 * (1.0 - slim) * ((turn - last + 1.0).max(0.0) - (1.0 - turn).max(0.0)) } else { 0.0 };
     for (i, t) in tasks.iter().enumerate() {
         let far = i as f32 - turn;
         if far.abs() > 1.6 {

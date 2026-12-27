@@ -153,12 +153,12 @@ export function Drum(p: { v: View }) {
 		<aside class="drum-box" aria-label="Todos">
 			<Show when={tasks().length && panel() !== 'todos' && fresh()}>
 				<Show when={open()}><div class="td-pop"><Todos phases={p.v.todos} /></div></Show>
-				<button ref={wheel} type="button" class="drum" classList={{ slim: !atEnd(), full: part() === 1 }} aria-expanded={open()} aria-label={`${done()} of ${tasks().length} done. ${tasks()[now()]?.content}`} onClick={() => setOpen(!open())} onKeyDown={keys} onPointerLeave={() => setBy(0)} onBlur={() => setBy(0)}>
-					<Show when={`${done()}`} keyed><svg viewBox={`0 0 ${N} ${N}`} aria-hidden="true"><path class="dark" d={moon(part(), false)} /><path d={moon(part(), true)} /></svg></Show>
+				<button ref={wheel} type="button" class="drum" classList={{ slim: !atEnd(), full: part() === 1, first: tasks().length > 1 && !at(), last: tasks().length > 1 && at() === tasks().length - 1 }} aria-expanded={open()} aria-label={`${done()} of ${tasks().length} done. ${tasks()[now()]?.content}`} onClick={() => setOpen(!open())} onKeyDown={keys} onPointerLeave={() => setBy(0)} onBlur={() => setBy(0)}>
+					<Show when={`${done()}`} keyed><svg viewBox={`0 0 ${N} ${N}`} aria-hidden="true"><path class="dark" d={moon(part(), false)} /><Show when={busy(p.v) && part() < 1}><path class="next" d={moon((done() + 1) / tasks().length, true)} /></Show><path d={moon(part(), true)} /></svg></Show>
 					<ol aria-hidden="true"><For each={tasks()}>{(t, i) => (
 						<li class={t.status} classList={{ far: Math.abs(i() - at()) > 1, on: i() === at() }} style={{ '--d': i() - at() }}><span>{t.content}</span><Show when={t.status === 'completed'}><Icon name="check" size={14} /></Show></li>
 					)}</For></ol>
-					<small>{part() === 1 ? 'All done' : `${done()} of ${tasks().length}`}</small>
+					<small>{part() === 1 ? 'All done' : `Step ${now() + 1} of ${tasks().length}`}</small>
 				</button>
 			</Show>
 		</aside>
