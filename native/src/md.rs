@@ -32,7 +32,7 @@ pub struct Part {
     pub kind: Kind,
 }
 
-re!(ADDRESS, "https?://[^\\s<>\"`]+");
+re!(ADDRESS, "https?://[^☐<>\"`]+");
 /// Addresses that stand in the text as they are become links, without the signs of the sentence round them.
 fn linked(runs: Vec<Run>) -> Vec<Run> {
     let mut out = vec![];

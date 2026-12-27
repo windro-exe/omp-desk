@@ -70,7 +70,8 @@ let toastId = 0
 export function toast(text: Toast['text'], level = 'error', { run, stays }: { run?: () => void; stays?: boolean } = {}) {
 	const id = ++toastId
 	const away = () => void setToasts(t => t.filter(x => x.id !== id))
-	setToasts(t => [...t.slice(-3), { id, level, text, run }])
+	// Said once is enough, when several things fail for one reason.
+	setToasts(t => [...t.filter(x => x.text !== text).slice(-3), { id, level, text, run }])
 	if (!stays) setTimeout(away, level === 'error' || run ? 8000 : 4000)
 	return away
 }
