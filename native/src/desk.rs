@@ -147,6 +147,8 @@ pub struct Toast {
     pub level: Level,
     pub text: String,
     pub until: Instant,
+    /// What a click on it opens, if anything.
+    pub to: &'static str,
 }
 /// While a command runs from its own dialog, its output is shown there and not in the conversation.
 pub struct Capture {
@@ -220,7 +222,7 @@ impl Desk {
         self.toasts.retain(|t| t.text != text);
         self.count += 1;
         let stay = if level == Level::Error { 8 } else { 4 };
-        self.toasts.push(Toast { id: self.count, level, text, until: Instant::now() + Duration::from_secs(stay) });
+        self.toasts.push(Toast { id: self.count, level, text, until: Instant::now() + Duration::from_secs(stay), to: "" });
         let extra = self.toasts.len().saturating_sub(4);
         self.toasts.drain(..extra);
     }
@@ -521,7 +523,7 @@ impl Hand {
 
     pub async fn ask(&self, op: &str, mut args: Value) -> Reply {
         args["op"] = op.into();
-        self.host.handle(self.client, false, &args).await
+        self.host.answer(self.client, false, &args).await
     }
     pub async fn rpc(&self, id: &str, kind: &str, args: Value) -> Reply {
         self.rpc_in_turn(id, kind, args, ()).await

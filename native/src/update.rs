@@ -202,6 +202,11 @@ fn begin(ctx: &Context, step: Step, work: impl FnOnce() -> Result<Step, String> 
     std::thread::spawn(move || {
         let r = work();
         let mut up = UP.lock().unwrap();
+        match &r {
+            Err(e) => crate::log::once(format!("Update: {}", crate::log::plain(e))),
+            Ok(Step::Ready) => crate::log::info(format!("Version {} is here and waits for the restart", up.offered().unwrap_or("?"))),
+            Ok(_) => {}
+        }
         (up.step, up.error) = r.map_or_else(|e| (Step::Failed, e), |s| (s, String::new()));
         ctx.request_repaint();
     });
@@ -240,6 +245,7 @@ fn restart(ctx: &Context) {
             ctx.request_repaint();
         }
         Err(e) => {
+            crate::log::warn(format!("Update: {}", crate::log::plain(&e)));
             let mut up = UP.lock().unwrap();
             (up.step, up.error) = (Step::Failed, e);
         }

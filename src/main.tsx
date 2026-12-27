@@ -4,7 +4,7 @@ import { render } from 'solid-js/web'
 import { App } from './App'
 import { installEases } from './motion'
 import { setPanel } from './panel'
-import { connect, wide } from './store'
+import { ask, connect, wide } from './store'
 import './style.css'
 
 for (const [name, url] of [['Instrument Sans Variable', sans], ['JetBrains Mono Variable', mono]]) {
@@ -24,4 +24,8 @@ addEventListener('keydown', e => {
 })
 if (!wide()) setPanel('')
 connect()
+// Into the log on the computer: the kind of error and its place, without the words the page was working on.
+const trouble = (what: string, at = '') => void ask('trouble', { text: `${what.replace(/"[^]*"/, '…')}${at && ` at ${at}`}` }).catch(() => {})
+addEventListener('error', e => e.filename && trouble(e.message, `${e.filename.split('/').pop()}:${e.lineno}:${e.colno}`))
+addEventListener('unhandledrejection', e => e.reason instanceof Error && trouble(e.reason.message, /[\w.-]+:\d+:\d+/.exec(e.reason.stack ?? '')?.[0]))
 render(() => <App />, document.getElementById('root')!)

@@ -1110,6 +1110,16 @@ details.fold { padding-left: 6px; }
 .notes li small { color: var(--ink3); text-wrap: pretty; }
 .notes li em { flex: none; font-style: normal; font-size: .875rem; color: var(--ink3); }
 .notes li .unsaved { color: var(--accent-text); }
+.logs { display: grid; gap: 14px; justify-items: start; }
+.logs > code { color: var(--ink2); font-size: .85rem; overflow-wrap: anywhere; }
+.logs > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.logs > small { color: var(--ink3); text-wrap: pretty; }
+.logs ol { width: 100%; }
+.logs li { display: grid; grid-template-columns: 7.2em minmax(0, 1fr); gap: 12px; padding: 7px 0; color: var(--ink2); overflow-wrap: anywhere; }
+.logs li time { padding-top: .2em; color: var(--ink3); font: 430 .8rem/1.5 var(--mono); }
+.logs li:is([data-level=warn], [data-level=crash]) { color: var(--fg); }
+.logs li[data-level=warn] time { color: var(--warning); }
+.logs li[data-level=crash] time { color: var(--error); }
 .note-page { display: grid; gap: 10px; }
 .note-page > p { color: var(--ink3); text-wrap: pretty; }
 .note-page textarea { width: 100%; min-height: max(300px, 100dvh - 360px); margin-top: 8px; padding: 16px; border-radius: 14px; background: var(--wash); font: 430 .93rem/1.6 var(--mono); resize: vertical; }

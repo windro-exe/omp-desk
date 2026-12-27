@@ -46,6 +46,7 @@ export const SHELVES: [string, Cat[]][] = [
 		{ id: 'chat', name: 'Chat', icon: 'message-square', text: 'What you see of the work, and how you write.', now: () => `${prefs.enterSends ? 'Enter' : 'Ctrl Enter'} sends`, common: ['app.thinking', 'app.tools', 'app.enter', 'app.predict', 'app.segments'] },
 		{ id: 'keys', name: 'Shortcuts', icon: 'keyboard', text: 'Press a shortcut to change it.', now: () => (n => (n ? `${n} changed` : 'Standard keys'))(Object.keys(prefs.keys).length), common: ACTIONS.map(a => `key.${a.id}`) },
 		{ id: 'updates', name: 'Updates', icon: 'refresh-cw', text: 'New versions of this app.', now: updateSays, common: [] },
+		{ id: 'logs', name: 'Logs', icon: 'scroll-text', text: 'What happened here, for when something breaks.', common: [] },
 	]],
 	['omp', [
 		{ id: 'model', name: 'Models', icon: 'brain', text: 'How hard omp thinks, and what it does when a model fails.', now: () => `${LEVELS[val('defaultThinkingLevel')] ?? ''} thinking${on('advisor.enabled') ? ', with advisor' : ''}`, common: ['role.default', 'defaultThinkingLevel', 'role.smol', 'role.slow', 'role.plan', 'role.task', 'advisor.enabled', 'role.advisor', 'personality', 'retry.maxRetries', 'retry.modelFallback', 'retry.waitForUsageReset'] },

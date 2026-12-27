@@ -7,7 +7,7 @@ import { act, command, deskOf, quietly, rpc, setView, wide, type Run, type View 
 import { Dialog, Icon, IconButton } from './ui'
 import { beat } from './world'
 
-export const clock = (at: number) => new Date(at).toLocaleString([], { ...(new Date(at).toDateString() !== new Date().toDateString() && { weekday: 'short' }), hour: '2-digit', minute: '2-digit' })
+export const clock = (at: number) => new Date(at).toLocaleString([], { ...(Math.abs(Date.now() - at) > 6 * 864e5 ? { day: 'numeric', month: 'short' } : new Date(at).toDateString() !== new Date().toDateString() && { weekday: 'short' }), hour: '2-digit', minute: '2-digit' })
 
 const span = (ms: number) => (ms >= 36e5 ? `${Math.floor(ms / 36e5)} h ${Math.floor((ms % 36e5) / 6e4)} min` : ms >= 6e4 ? `${Math.floor(ms / 6e4)} min` : `${Math.max(0, Math.round(ms / 1000))} s`)
 

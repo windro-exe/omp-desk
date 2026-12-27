@@ -2,6 +2,13 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.6.8 (27 December 2026)
+
+- omp desk now keeps a log of what happens: starts and ends, sessions, phones that connect, errors of omp and of models, and updates. You find it in the settings, under Logs, on the computer and on the phone.
+- After a crash, the next start tells you what broke and where, and a click opens the log. This also covers faults outside the app, such as in a graphics driver.
+- "Copy report" puts the log and the versions on the clipboard, to send along with a problem.
+- The log names folders, versions and errors. Your messages, the contents of files, and keys are never in it. It stays on your computer and takes 8 MB at most.
+
 ## 0.6.7 (27 December 2026)
 
 - A line that holds a single step opens straight to its text. It used to show the same row a second time, which took another click.

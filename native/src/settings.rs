@@ -408,7 +408,7 @@ impl Settings {
         let nav = Rect::from_min_size(area.min, vec2(210.0, area.height()));
         self.nav(ui, kit, d, nav, &mine);
         let body = Rect::from_min_max(pos2(nav.max.x + (r.width() * 0.04).clamp(28.0, 56.0), area.min.y), pos2(area.max.x + 14.0, area.max.y));
-        if n == 0 && self.place != "updates" {
+        if n == 0 && !matches!(&*self.place, "updates" | "logs") {
             ui.painter().text(body.min + vec2(0.0, 30.0), Align2::LEFT_CENTER, "Reading omp’s settings…", sans(14.0), look.ink3);
             return;
         }
@@ -418,7 +418,8 @@ impl Settings {
         let updates = at == "updates" && !busy;
         // Nor do files that are written here.
         let guide = at == "instructions" && !busy;
-        let aside = r.width() >= 1040.0 && !updates && !guide;
+        let logs = at == "logs" && !busy;
+        let aside = r.width() >= 1040.0 && !updates && !guide && !logs;
         let w = body.width() - 14.0 - if aside { 360.0 } else { 0.0 };
         let inside = self.place.contains('/');
         let cat = cats().find(|c| c["id"] == at.as_str()).unwrap_or(&Value::Null);
@@ -458,7 +459,7 @@ impl Settings {
                 cut(ui.painter(), h.min + vec2(80.0, 45.0), cat["text"].as_str().unwrap_or_default(), sans(14.0), look.ink3, w - 80.0);
             }
             let top = ui.cursor().min.y;
-            if !aside && !busy && !updates && !guide {
+            if !aside && !busy && !updates && !guide && !logs {
                 let sw = w.min(420.0);
                 self.sample(ui, kit, d, &at, sw);
                 ui.add_space(22.0);
@@ -478,6 +479,8 @@ impl Settings {
                 }
             } else if updates {
                 crate::update::page(ui, kit, d, w);
+            } else if logs {
+                crate::logs::page(ui, kit, w);
             } else if guide {
                 let mut at = std::mem::take(&mut self.place);
                 self.guide.page(ui, kit, d, &mut at, w, (body.height() - 250.0).max(220.0));

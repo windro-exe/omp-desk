@@ -1,5 +1,5 @@
 //! Owns the omp processes and answers the interface's requests.
-use crate::{link, notes, open, plugins, services, sessions, shell};
+use crate::{link, log, notes, open, plugins, services, sessions, shell};
 use axum::{
     Router,
     extract::{
@@ -221,6 +221,11 @@ fn omp() -> PathBuf {
     omp_at().unwrap_or_else(|| "omp".into())
 }
 
+/// A session as the log calls it: the end of its number tells it from the others of a day.
+fn in_log(tab: &str) -> String {
+    format!("Session {}", &tab[tab.len().saturating_sub(4)..])
+}
+
 /// A random version 4 UUID.
 fn new_session_id() -> String {
     let mut n = u128::from_be_bytes(link::random());
@@ -337,8 +342,10 @@ impl Host {
             muted: Default::default(),
             at_work: Mutex::new(Some(json!([]))),
         });
-        if host.config.lock().unwrap().remote {
-            let _ = host.set_remote(true).await;
+        if host.config.lock().unwrap().remote
+            && let Err(e) = host.set_remote(true).await
+        {
+            log::warn(format!("Phones cannot connect: {e}"));
         }
         host
     }
@@ -383,6 +390,7 @@ impl Host {
             let server = axum::serve(listener, self.router(true)).into_future();
             *self.remote.lock().unwrap() = Some(tokio::spawn(async { drop(server.await) }));
         }
+        log::info(if on { format!("Phones can connect, on port {}", port()) } else { "Phones can no longer connect".into() });
         let mut config = self.config.lock().unwrap();
         config.remote = on;
         config.save()
@@ -500,6 +508,9 @@ impl Host {
         }
         self.announce();
         let n = on.len();
+        if n > 0 {
+            log::info(format!("omp goes on with what was cut off, in {n} of its sessions"));
+        }
         let shown = match front {
             Some((cwd, path)) => Some(on.into_iter().find(|o| o.1 == path).unwrap_or((cwd, path, None))),
             None => on.into_iter().next(),
@@ -578,6 +589,7 @@ impl Host {
         self.app.hold(&child);
 
         let id = format!("t{}", self.next.fetch_add(1, Ordering::Relaxed));
+        log::info(format!("{} opened: {}{}", in_log(&id), if service { "omp for the settings" } else if path.is_some() { "a saved session in " } else { "a new session in " }, if service { "" } else { cwd }));
         let (stdin, mut lines) = mpsc::unbounded_channel::<String>();
         let mut pipe = child.stdin.take().expect("piped");
         tokio::spawn(async move {
@@ -665,6 +677,13 @@ impl Host {
             let detail = tail.await.unwrap_or_default();
             ended.notify_one();
             let was_open = host.tabs.lock().unwrap().remove(&tab).is_some();
+            if was_open {
+                let last: Vec<String> = clean(&detail).lines().rev().take(5).map(log::plain).collect();
+                let said = if last.is_empty() { "It said nothing".into() } else { format!("Its last words: {}", last.into_iter().rev().collect::<Vec<_>>().join(" | ")) };
+                log::warn(format!("{}: omp ended by itself, code {}. {said}", in_log(&tab), code.map_or("none".into(), |c| c.to_string())));
+            } else {
+                log::info(format!("{} closed", in_log(&tab)));
+            }
             host.broadcast(&json!({ "ev": "exit", "tab": tab, "code": code, "detail": detail, "unexpected": was_open }));
             host.announce();
         });
@@ -700,6 +719,9 @@ impl Host {
                     if std::mem::replace(&mut t.busy, false) {
                         changed = true;
                         let of = |kind, body| Alert { kind, title: name(), body, ask: None, yes: None, no: None };
+                        if let Some(Err(why)) = &cut {
+                            log::warn(format!("{}: omp stopped with an error: {}", in_log(tab), log::plain(why)));
+                        }
                         alert = match cut {
                             None => Some(of("done", "Finished".into())),
                             Some(Err(why)) => Some(of("error", format!("Stopped with an error: {}", why.chars().take(300).collect::<String>()))),
@@ -806,7 +828,18 @@ impl Host {
         output_within(600, c).await
     }
 
-    pub async fn handle(self: &Arc<Self>, client: u64, remote: bool, req: &Value) -> Result<Value, String> {
+    /// A request that fails is written down. What some of them say could hold your own words or a key, so of those only the name is.
+    pub async fn answer(self: &Arc<Self>, client: u64, remote: bool, req: &Value) -> Result<Value, String> {
+        let done = self.handle(client, remote, req).await;
+        if let Err(e) = &done {
+            let op = log::plain(req["op"].as_str().unwrap_or("?"));
+            let private = matches!(&*op, "commit" | "commit-message" | "note-save" | "set" | "secret-add" | "secret-remove" | "service-add" | "plugin" | "skill" | "send");
+            log::once(format!("\"{op}\" failed{}{}", if private { "" } else { ": " }, if private { String::new() } else { log::plain(e) }));
+        }
+        done
+    }
+
+    async fn handle(self: &Arc<Self>, client: u64, remote: bool, req: &Value) -> Result<Value, String> {
         let json = |text: String| serde_json::from_str::<Value>(&text).map_err(err);
         let s = |k| arg(req, k);
         let op = s("op")?;
@@ -828,6 +861,19 @@ impl Host {
             "outline" => {
                 let path = s("path")?.to_string();
                 blocking(move || sessions::outline(&path)).await?
+            }
+            "log" => {
+                let mut ver = command(if cfg!(windows) { "cmd" } else { "uname" });
+                ver.args(if cfg!(windows) { ["/c", "ver"] } else { ["-s", "-r"] });
+                let (system, omp) = tokio::join!(output(ver), self.omp(&["--version"]));
+                let one = |r: Result<String, String>, or: &str| r.ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or(or.into());
+                let about = format!("omp desk {}, {}, {}", env!("CARGO_PKG_VERSION"), one(omp, "omp not found"), one(system, std::env::consts::OS));
+                json!({ "about": about, "path": log::file(), "lines": blocking(|| Ok(log::shown())).await? })
+            }
+            // Something broke in the page of a phone.
+            "trouble" => {
+                log::once(format!("In the page on {}: {}", if remote { "a phone" } else { "this computer" }, log::plain(s("text")?)));
+                Value::Null
             }
             "blob" => json!(B64.encode(sessions::blob(s("ref")?)?)),
             "open" => {
@@ -1254,7 +1300,10 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
 
     // Nothing is sent, and no resources are held, until the client proves it has the key.
     let first = tokio::time::timeout(Duration::from_secs(10), input.next()).await.ok()??.ok()?;
-    let mut message = opener.open(&first.into_data())?;
+    let Some(mut message) = opener.open(&first.into_data()) else {
+        log::once("Something tried to connect without the right code. It may be a phone that was forgotten".into());
+        return None;
+    };
     drop(knock);
 
     let client = host.next.fetch_add(1, Ordering::Relaxed);
@@ -1270,6 +1319,9 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
     if remote && (host.remote.lock().unwrap().is_none() || host.key_of(who.as_deref()) != Some(key)) {
         host.clients.lock().unwrap().remove(&client);
         return None;
+    }
+    if remote {
+        log::info(format!("{} connected", log::plain(&device(agent).0)));
     }
     if remote && who.is_none() {
         let (name, app) = device(agent);
@@ -1309,7 +1361,7 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
         let req: Value = serde_json::from_slice(&message).unwrap_or_default();
         let (answering, tx) = (host.clone(), tx.clone());
         let answer = async move {
-            let reply = match answering.handle(client, remote, &req).await {
+            let reply = match answering.answer(client, remote, &req).await {
                 Ok(data) => json!({ "re": req["id"], "data": data }),
                 Err(e) => json!({ "re": req["id"], "error": e }),
             };
@@ -1338,6 +1390,9 @@ async fn serve(host: Arc<Host>, remote: bool, socket: WebSocket, agent: &str) ->
         }
     }
     let left = host.clients.lock().unwrap().remove(&client).and_then(|c| c.phone);
+    if remote {
+        log::info(format!("{} left", log::plain(&device(agent).0)));
+    }
     if let Some(id) = left.map(|p| p["id"].as_str().map_or_else(|| by_code(&p["name"]), String::from)) {
         let mut config = host.config.lock().unwrap();
         if let Some(p) = config.phones.iter_mut().find(|p| p.id == id) {

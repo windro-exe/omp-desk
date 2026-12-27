@@ -48,7 +48,13 @@ fn offset() -> i64 {
 fn told_at(at: f64, now: f64, offset: i64) -> String {
     let (at, now) = (at as i64 + offset, now as i64 + offset);
     let (day, m) = (at.div_euclid(86_400_000), at.rem_euclid(86_400_000) / 60_000);
-    let on = if day == now.div_euclid(86_400_000) { "" } else { ["Thu ", "Fri ", "Sat ", "Sun ", "Mon ", "Tue ", "Wed "][day.rem_euclid(7) as usize] };
+    let days = (now.div_euclid(86_400_000) - day).abs();
+    if days > 6 {
+        let date = crate::log::stamp(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at.max(0) as u64));
+        let month = date[5..7].parse::<usize>().map_or(0, |m| m - 1);
+        return format!("{} {} {:02}:{:02}", &date[8..10], &"JanFebMarAprMayJunJulAugSepOctNovDec"[month * 3..month * 3 + 3], m / 60, m % 60);
+    }
+    let on = if days == 0 { "" } else { ["Thu ", "Fri ", "Sat ", "Sun ", "Mon ", "Tue ", "Wed "][day.rem_euclid(7) as usize] };
     format!("{on}{:02}:{:02}", m / 60, m % 60)
 }
 pub fn clock(at: f64) -> String {

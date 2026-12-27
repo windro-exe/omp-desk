@@ -22,6 +22,7 @@ mod html;
 #[cfg(windows)]
 mod install;
 mod land;
+mod logs;
 mod map;
 mod md;
 mod pages;
@@ -49,6 +50,8 @@ mod well;
 mod host;
 #[path = "../../src-tauri/src/link.rs"]
 mod link;
+#[path = "../../src-tauri/src/log.rs"]
+mod log;
 #[path = "../../src-tauri/src/notes.rs"]
 mod notes;
 #[path = "../../src-tauri/src/open.rs"]
@@ -193,6 +196,10 @@ impl App {
                 self.settings.place = "updates".into();
                 self.page = "settings";
             }
+            "logs" => {
+                self.settings.place = "logs".into();
+                self.page = "settings";
+            }
             "providers" => {
                 self.settings.place = "providers".into();
                 self.page = "settings";
@@ -249,6 +256,7 @@ impl App {
         if self.guest && s.step == setup::Step::Omp {
             self.guest = false;
             if tray::first() {
+                *CRASH.lock().unwrap() = log::start("omp desk");
                 begin(&ctx, d);
             } else {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -316,7 +324,9 @@ impl eframe::App for App {
         let front = self.hand.desk.lock().unwrap().now().filter(|_| !self.home).and_then(|v| Some((v.cwd.clone(), v.path.clone()?)));
         // The setup's window must not throw away what the app it replaces has just written down.
         if !self.guest {
-            self.hand.host.leave(tray::BACK.load(Ordering::Relaxed), front);
+            let back = tray::BACK.load(Ordering::Relaxed);
+            self.hand.host.leave(back, front);
+            log::end(if back { "omp desk made way for a new version" } else { "omp desk was quit" });
         }
         install::stop();
         if self.setup.as_ref().is_some_and(|s| s.step == setup::Step::Gone) {
@@ -984,6 +994,11 @@ fn toasts(ui: &mut Ui, kit: &mut Kit, d: &Desk, window: Rect) {
         art::icon(&p, icon, pos2(r.min.x + 22.0, r.min.y + 22.0), 15.0, c);
         p.galley(r.min + vec2(40.0, 12.0), g, look.fg);
         y = r.min.y - 8.0;
+        if !t.to.is_empty() && press(ui, r, ("toast", t.id), &t.text).clicked() {
+            kit.kept.act = Some(t.to);
+            let id = t.id;
+            kit.later(move |_, d, _| d.toasts.retain(|t| t.id != id));
+        }
     }
 }
 
@@ -1008,9 +1023,19 @@ fn frame(ui: &mut Ui, kit: &Kit, window: Rect) {
     }
 }
 
+/// What ended the run before this one, until it is told.
+static CRASH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// This is the running omp desk from here on: its icon by the clock, and looking for updates.
 fn begin(ctx: &Context, d: &mut Desk) {
     install::started();
+    if let Some(what) = CRASH.lock().unwrap().take() {
+        d.toast(format!("omp desk crashed last time: {what}. Click here for the log."), Level::Error);
+        if let Some(t) = d.toasts.last_mut() {
+            t.to = "logs";
+            t.until += Duration::from_secs(12);
+        }
+    }
     tray::start({ let ctx = ctx.clone(); move || ctx.request_repaint() });
     if update::start(ctx) {
         d.toast(format!("Updated to {}", update::VERSION), Level::Info);
@@ -1031,6 +1056,9 @@ fn main() -> eframe::Result {
         }
         step
     };
+    if !matches!(step, Some(setup::Step::App | setup::Step::Bye)) {
+        *CRASH.lock().unwrap() = log::start("omp desk");
+    }
     tray::HIDE.store(has("--hidden").is_some() && step.is_none(), Ordering::Relaxed);
     // The installed app takes over where the setup's window stood.
     let at: Vec<f32> = has("--at").and_then(|i| args.get(i + 1)).map(|t| t.split(' ').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();

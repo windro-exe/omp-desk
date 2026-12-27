@@ -115,6 +115,13 @@ impl Drive {
                 });
                 wait = 250;
             }
+            // Built for use, a panic ends the program at once.
+            "panic" => {
+                let _ = std::panic::catch_unwind(|| panic!("a crash on purpose of `your words`"));
+                std::process::abort()
+            }
+            // SAFETY: none; this is a fault on purpose.
+            "fault" => unsafe { std::ptr::without_provenance_mut::<u8>(8).write_volatile(1) },
             "quit" => ctx.send_viewport_cmd(ViewportCommand::Close),
             _ => eprintln!("unknown step: {step}"),
         }

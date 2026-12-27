@@ -4,6 +4,7 @@ import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch } f
 import { place, setPlace } from './panel'
 import { CATS, shelves, type Cat } from './settings/catalogue'
 import { Instructions } from './settings/Instructions'
+import { Logs } from './settings/Logs'
 import { Providers } from './settings/Providers'
 import { Updates } from './Updates'
 import { Watch } from './settings/Watch'
@@ -35,15 +36,15 @@ export function Settings() {
 				<Show when={!wide() || inside()}><button type="button" class="sx-back" onClick={() => go(inside() ? at() : '')}><Icon name="chevron-right" size={18} />{inside() ? p.c.name : 'Settings'}</button></Show>
 				<Show when={!inside() && p.c.id !== 'updates'}><div class="sx-title"><DotIcon name={p.c.icon} size={60} /><div><h1>{p.c.name}</h1><p>{p.c.text}</p></div></div></Show>
 			</header>
-			<div class="sx-main"><Show when={p.c.id === 'alerts' && !inside()}><Watch /></Show><Switch fallback={<Rows c={p.c} />}><Match when={p.c.id === 'providers'}><Providers /></Match><Match when={p.c.id === 'updates'}><Updates /></Match><Match when={p.c.id === 'instructions'}><Instructions /></Match></Switch></div>
-			<Show when={p.c.id !== 'updates' && p.c.id !== 'instructions'}><aside classList={{ inside: inside() }}><Sample id={p.c.id} /><Show when={wide()}><About /></Show></aside></Show>
+			<div class="sx-main"><Show when={p.c.id === 'alerts' && !inside()}><Watch /></Show><Switch fallback={<Rows c={p.c} />}><Match when={p.c.id === 'providers'}><Providers /></Match><Match when={p.c.id === 'updates'}><Updates /></Match><Match when={p.c.id === 'instructions'}><Instructions /></Match><Match when={p.c.id === 'logs'}><Logs /></Match></Switch></div>
+			<Show when={!['updates', 'instructions', 'logs'].includes(p.c.id)}><aside classList={{ inside: inside() }}><Sample id={p.c.id} /><Show when={wide()}><About /></Show></aside></Show>
 		</div>
 	)
 	return (
 		<section ref={setPage} class="page sx" aria-label="Settings">
 			<div class="sx-frame">
 				<Show when={wide() || !cat()}><div class="sx-nav"><Show when={!wide()}><Lettering as="h1" text="settings" size={36} draw /></Show><Search /><MineButton /><Show when={wide() || !busy()}><Nav /></Show></div></Show>
-				<Show when={state.settings || (at() === 'updates' && !busy())} fallback={<p class="empty">Reading omp's settings…</p>}>
+				<Show when={state.settings || (['updates', 'logs'].includes(at()) && !busy())} fallback={<p class="empty">Reading omp's settings…</p>}>
 					<Show when={busy()} fallback={<Show when={cat()} keyed>{c => <Body c={c} />}</Show>}>
 						<div class="sx-body"><header><Show when={wide()}><h1>{onlyMine() ? 'Changed by you' : 'Search'}</h1></Show></header><div class="sx-main"><Results /></div><Show when={wide()}><aside><About /></aside></Show></div>
 					</Show>

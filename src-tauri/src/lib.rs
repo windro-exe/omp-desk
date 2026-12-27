@@ -3,6 +3,9 @@ mod host;
 #[cfg(desktop)]
 mod link;
 #[cfg(desktop)]
+#[allow(dead_code)] // the Rust app and the server keep a log
+mod log;
+#[cfg(desktop)]
 mod notes;
 #[cfg(desktop)]
 mod open;

@@ -1,0 +1,19 @@
+# The programs of a release, built away from the owner's computer: gh workflow run build.yml. Nothing is published here:
+# the owner fetches them, and signs them with a key that GitHub does not have. No actions of others, and no cache, touch them.
+name: Build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npx vite build
+      - run: cargo build --release --locked
+        working-directory: native
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: native/target/release/omp-desk-native.exe, retention-days: 3, if-no-files-found: error }
