@@ -28,6 +28,10 @@ Click the phone icon, switch on phone access, and scan the code with the Android
 
 **Whoever has the code can run commands on your computer.** Every message is encrypted with a key that is part of the code. "Unpair all" makes the old code useless.
 
+## On a server
+
+`omp-desk-server` runs omp on a Linux server or VPS without a screen and is controlled with commands: `start`, `stop`, `status`, `pair`, `phones`, `logs`, `update`, `service install`. The phone app or a browser connects to it. See [the guide](docs/server.md).
+
 ## When something breaks
 
 Settings, Logs shows what happened: starts and ends, sessions, phones, updates, errors, and the place in the program where a crash happened. "Copy report" takes it along. Look through it before you post it: it names your folders, though never your messages, the contents of files, or keys. The file is `desk-log/desk.log` in omp's agent folder, usually `~/.omp/agent`.
@@ -47,6 +51,7 @@ npm run apk -- <Android SDK>   # needs a JDK; makes omp-desk.apk, signed with an
 | Folder | What |
 | --- | --- |
 | `native` | the app for Windows, in pure Rust |
+| `server` | the server for Linux, without a screen |
 | `src` | the interface on the phone, in Solid |
 | `android` | the Android app around it |
 | `src-tauri/src` | the host both share: omp processes, session files, git, the phone connection. The rest of `src-tauri` is the earlier desktop app |
@@ -55,9 +60,9 @@ A plugin can add switches, buttons and panels: see [docs/plugins.md](docs/plugin
 
 ## Release
 
-1. Raise `version` in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `native/Cargo.toml`, and write what is new into `CHANGES.md`.
+1. Raise `version` in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `native/Cargo.toml` and `server/Cargo.toml`, and write what is new into `CHANGES.md`.
 2. When `android/src` changed in a way the page depends on, raise `SHELL` in `Update.java`: phones with an older app then get the whole app instead of only the page.
-3. Commit and push. Build the program with `gh workflow run build.yml` and fetch it with `gh run download <run> -n windows -D <folder>/release`, or here with `npx vite build` and `cargo build --release` in `native`.
-4. `npm run release -- <Android SDK> --publish`, with `CARGO_TARGET_DIR=<folder>` when it was fetched.
+3. Commit and push. Build the programs with `gh workflow run build.yml` and fetch them with `gh run download <run> -D <folder>`.
+4. `npm run release -- <Android SDK> <folder> --publish`
 
 The script signs with `android/omp-desk.jks`, which is not in this repository. Without that file no installed app takes an update any more, so keep a copy of it.

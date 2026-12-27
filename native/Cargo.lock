@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "omp-desk-native"
-version = "0.6.8"
+version = "0.7.0"
 dependencies = [
  "axum",
  "base64",

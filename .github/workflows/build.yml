@@ -36,6 +36,6 @@ jobs:
         working-directory: server
       - run: cargo build --release --locked --target ${{ matrix.target }}
         working-directory: server
-      - run: mv server/target/${{ matrix.target }}/release/omp-desk-server ${{ matrix.name }} && ./${{ matrix.name }} --version
+      - run: mv server/target/${{ matrix.target }}/release/omp-desk-server ${{ matrix.name }} && test "$(./${{ matrix.name }} --version)" = "$(node -p "require('./package.json').version")"
       - uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.name }}", path: "${{ matrix.name }}", retention-days: 3, if-no-files-found: error }

@@ -2,6 +2,14 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.0 (27 December 2026)
+
+- New: `omp-desk-server` runs omp on a Linux server or VPS without a screen, controlled with commands: start, stop, restart, status, pair, phones, forget, logs, update, and a service that starts with the computer. The omp app on your phone or a browser connects to it. The guide is in the project under docs/server.md.
+- Notifications on the computer now say more: the start of omp's answer, the project, and how long it took. You can approve or deny a short command, and pick a short answer, right in the notification.
+- Notifications and the messages in the app have dotted signs, so you see at once whether something is done, went wrong or waits for you.
+- Addresses of websites are links now, also where a model writes them as code.
+- The todos over the message box show the step omp works on: its part of the moon glows, and it says "Step 1 of 4". They also stand in the middle now.
+
 ## 0.6.8 (27 December 2026)
 
 - omp desk now keeps a log of what happens: starts and ends, sessions, phones that connect, errors of omp and of models, and updates. You find it in the settings, under Logs, on the computer and on the phone.
