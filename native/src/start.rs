@@ -1,7 +1,7 @@
 //! The start screen: the lake, and the few things that decide how a session begins. The twin of `src/Start.tsx` and `src/setup.tsx`.
 use crate::{
     art,
-    composer::{level_name, models, with_extras, write_in},
+    composer::{level_name, models, with_extras, write_with},
     desk::{Desk, Extra, Image, name_of},
     pen::*,
     sky,
@@ -81,7 +81,8 @@ impl Start {
     }
 
     fn start(&mut self, kit: &mut Kit, d: &Desk) {
-        let said = self.text.trim().to_string();
+        let (said, images) = crate::pics::settle(self.text.trim(), &std::mem::take(&mut self.images));
+        kit.kept.placed.remove("");
         let how = MODES[self.mode][0];
         let mut steps: Vec<(&'static str, Value)> = vec![];
         if let Some(m) = self.model(d).filter(|_| !self.model.is_empty()) {
@@ -91,7 +92,7 @@ impl Start {
             steps.push(("set_thinking_level", json!({ "level": self.effort(d) })));
         }
         let line = match how { "vibe" => Some("/vibe"), "plan" => Some("/plan on"), "precise" => Some("/precise"), _ => None };
-        let (cwd, switches, images, extras) = (self.cwd(d), std::mem::take(&mut self.switches), std::mem::take(&mut self.images), std::mem::take(&mut self.extras));
+        let (cwd, switches, images, extras) = (self.cwd(d), std::mem::take(&mut self.switches), images, std::mem::take(&mut self.extras));
         self.text.clear();
         (self.mode, self.pick) = (0, Pick::None);
         kit.later(move |h, d, _| {
@@ -129,8 +130,9 @@ impl Start {
                     // Nothing typed is ever lost to a failed start.
                     me.with(|d| {
                         d.editor = Some((id.clone(), said.clone(), crate::desk::Join::Replace));
+                        d.returned = images;
                         if let Some(v) = d.view_mut(&id) {
-                            (v.images, v.extras) = (images, extras);
+                            v.extras = extras;
                         }
                     });
                 }
@@ -182,6 +184,8 @@ impl Start {
             crate::attach::toggle(&mut self.images, &mut self.extras, t);
         }
         let (ctx, look, now) = (ui.ctx().clone(), kit.look, kit.now);
+        let id = Id::unique("first message");
+        crate::pics::place(&ctx, id, kit.kept, "", &mut self.text, self.images.len());
         if self.since < 0.0 {
             self.since = now;
         }
@@ -190,9 +194,9 @@ impl Start {
         let bottom = stage.max.y - 30.0;
         let line = Rect::from_min_max(pos2(x + 10.0, bottom - 38.0), pos2(right - 10.0, bottom));
         // The box takes the shape of what is in it.
-        let job = crate::chat::said(kit, &self.text, 14.0, w - 44.0);
+        let job = crate::chat::said_with(kit, &self.text, 14.0, w - 44.0, Some((ui.painter(), self.images.len())));
         let lines = ui.painter().layout_job(job).size().y.clamp(21.0, stage.height() * 0.4);
-        let bits = if self.images.is_empty() && self.extras.is_empty() { 0.0 } else { 48.0 };
+        let bits = if self.extras.is_empty() { 0.0 } else { 48.0 };
         let page = kit.kept.tall.get("start page").map_or(300.0, |t| t.1);
         let to = bits + if self.pick == Pick::None { lines + 73.0 } else { page + 28.0 + 42.0 };
         let tall = ctx.animate_value_with_time(Id::unique("tall"), to, if kit.moving { 0.22 } else { 0.0 });
@@ -288,12 +292,11 @@ impl Start {
             let area = Rect::from_min_max(inner.min + vec2(22.0, 16.0), inner.max - vec2(22.0, 4.0));
             let mut child = ui.new_child(UiBuilder::new().id_salt("first").max_rect(area));
             child.set_clip_rect(area.expand2(vec2(4.0, 2.0)));
-            let id = Id::unique("first message");
             // Enter sends before the field could take it for a new line.
             if ctx.memory(|m| m.has_focus(id)) && ui.input_mut(crate::composer::enter) {
                 go |= ready;
             }
-            let res = ScrollArea::vertical().id_salt("first").max_height(area.height().max(21.0)).show(&mut child, |ui| write_in(ui, kit, id, &mut self.text, hint, 14.0, w - 44.0, true)).inner.response;
+            let res = ScrollArea::vertical().id_salt("first").max_height(area.height().max(21.0)).show(&mut child, |ui| write_with(ui, kit, id, &mut self.text, hint, 14.0, w - 44.0, true, &self.images)).inner.response;
             if front && ctx.memory(|m| m.focused().is_none()) {
                 res.request_focus();
             }
@@ -349,26 +352,24 @@ impl Start {
         let look = kit.look;
         let mut x = at.x;
         let mut gone = None;
-        let all: Vec<(&str, String, usize, bool)> = self.images.iter().enumerate().map(|(i, _)| ("image", "Image".to_string(), i, true)).chain(self.extras.iter().enumerate().map(|(i, e)| (e.kind, e.name.clone(), i, false))).collect();
-        for (icon, name, i, pic) in all {
-            let r = Rect::from_min_size(pos2(x, at.y), vec2(wide(ui.painter(), &name, sans(13.0)).min(180.0) + 62.0, 34.0));
+        for (i, e) in self.extras.iter().enumerate() {
+            let (icon, name) = (e.kind, &e.name);
+            let r = Rect::from_min_size(pos2(x, at.y), vec2(wide(ui.painter(), name, sans(13.0)).min(180.0) + 62.0, 34.0));
             if r.max.x > at.x + w {
                 break;
             }
-            let hit = press(ui, r, ("bit", i, pic), &format!("Take out {name}"));
+            let hit = press(ui, r, ("bit", i), &format!("Take out {name}"));
             ui.painter().rect_filled(r, 11.0, if hit.hovered() { look.glow } else { look.wash });
             art::icon(ui.painter(), icon, pos2(r.min.x + 17.0, r.center().y), 14.0, look.ink2);
-            cut(ui.painter(), pos2(r.min.x + 32.0, r.center().y), &name, sans(13.0), look.fg, 180.0);
+            cut(ui.painter(), pos2(r.min.x + 32.0, r.center().y), name, sans(13.0), look.fg, 180.0);
             art::icon(ui.painter(), "x", pos2(r.max.x - 15.0, r.center().y), 12.0, look.ink3);
             if hit.clicked() {
-                gone = Some((i, pic));
+                gone = Some(i);
             }
             x = r.max.x + 6.0;
         }
-        match gone {
-            Some((i, true)) => drop(self.images.remove(i)),
-            Some((i, false)) => drop(self.extras.remove(i)),
-            None => {}
+        if let Some(i) = gone {
+            self.extras.remove(i);
         }
     }
 

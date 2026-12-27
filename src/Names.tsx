@@ -1,5 +1,6 @@
 // Files, folders, commands and local addresses in a conversation: pointing at one underlines it, a click shows what can be done with it.
 import { createSignal, onCleanup, Show } from 'solid-js'
+import { strip as unmarked } from './marks'
 import { askText, see, setPanel } from './panel'
 import { download } from './save'
 import { command, pathIn, spotAt, spotIn, type Spot } from './spot'
@@ -18,7 +19,7 @@ export const offer = (el: Element, choices: () => Choice[]) => void offers.set(e
 const viewAt = (el: Element) => state.views[el.closest<HTMLElement>('[data-view]')?.dataset.view ?? ''] as View | undefined
 
 /** Puts words of the conversation before what you are about to write. */
-export const quote = (v: View, text: string): Choice => ({ label: 'Quote in message', icon: 'quote', run: () => setEditorText({ view: v.id, join: 'after', text: `${text.trim().split('\n').map(l => `> ${l}`.trimEnd()).join('\n')}\n\n` }) })
+export const quote = (v: View, text: string): Choice => ({ label: 'Quote in message', icon: 'quote', run: () => setEditorText({ view: v.id, join: 'after', text: `${unmarked(text).trim().split('\n').map(l => `> ${l}`.trimEnd()).join('\n')}\n\n` }) })
 export const copying = (label: string, text: string): Choice => ({ label, icon: 'copy', run: () => copy(text) })
 /** On a phone a finger that stays opens the menu, so selecting by letters starts there. */
 export const selecting = (el: Element): Choice => !wide() && {

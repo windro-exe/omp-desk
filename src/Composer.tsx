@@ -1,7 +1,7 @@
 // The message box: what you say, what omp will use for it, and a tray for each choice.
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { added } from './addons'
-import { asText, Attach, Attached, filesIn, onDropped, readImages, type Extra } from './Attach'
+import { asText, atMarks, Attach, Attached, Chips, filesIn, onDropped, readImages, type Extra } from './Attach'
 import { AddedRows, ModeRow, PreciseRow, VibeRow } from './Commands'
 import { Models } from './Models'
 import { Limits } from './Overlays'
@@ -10,6 +10,7 @@ import { talk } from './Beside'
 import { boxTab, setBoxTab, setChosen, setOverlay, setPanel, type BoxTab } from './panel'
 import { Dial, Dots, Halftone, LEVELS, MAGIC, Magic, share, TRAY, wordDoes } from './parts'
 import { numbering } from './listing'
+import { marks, settle, shift, strip as unmarked } from './marks'
 import { prefs, setPref, type Prefs } from './prefs'
 import { act, busy, command, deskOf, dictation, editorText, ensure, nameOf, prompt, rpc, set, setDictation, setEditorText, setView, state, toast, DESK, VIBE, vibeOn, wide, type Image, type View } from './store'
 import { compact, Icon, IconButton, mention, money, rank, strip } from './ui'
@@ -188,7 +189,7 @@ export function Composer(p: { v: View }) {
 	onMount(() => animate(box, [{ opacity: 0, transform: 'translateY(26px) scale(.985)' }, { opacity: 1, transform: 'none' }], 620))
 	let picker!: HTMLInputElement
 	const draftKey = () => p.v.path ?? p.v.cwd
-	const [text, setText] = createSignal(prefs.drafts[draftKey()] ?? '')
+	const [text, setText] = createSignal(unmarked(prefs.drafts[draftKey()] ?? '', p.v.images.length))
 	const images = () => p.v.images
 	const extras = () => p.v.extras
 	// Read here and not in the setter, which hands out bare objects that never equal the ones on screen.
@@ -224,7 +225,8 @@ export function Composer(p: { v: View }) {
 		area.style.height = 'auto'
 		area.style.height = `${Math.min(area.scrollHeight, innerHeight * 0.45)}px`
 	}
-	createEffect(on(editorText, e => e?.view === id && (write(e.join === 'after' ? text() + (/\S$/.test(text()) ? (e.text[0] === '>' ? '\n\n' : ' ') : '') + e.text : e.join ? e.text + text() : e.text), area.focus(), setEditorText())))
+	const pics = atMarks(() => area, text, write, images)
+	createEffect(on(editorText, e => e?.view === id && (write(e.join === 'after' ? text() + (/\S$/.test(text()) ? (e.text[0] === '>' ? '\n\n' : ' ') : '') + e.text : e.join ? e.text + text() : e.text), pics.again(), area.focus(), setEditorText())))
 	// The key changes from the folder to the file once omp names one, and the draft moves with it.
 	createEffect(on([text, draftKey], ([t, key], was) => setPref('drafts', { ...(was && was[1] !== key && { [was[1]]: undefined }), [key]: t || undefined } as Prefs['drafts']), { defer: true }))
 	queueMicrotask(() => {
@@ -289,14 +291,16 @@ export function Composer(p: { v: View }) {
 
 	const running = () => !!p.v.st?.isStreaming
 	const shell = () => text().startsWith('!')
-	const canSend = () => !!text().trim() || images().length > 0 || extras().length > 0
+	const canSend = () => !!text().trim() || extras().length > 0
 	const send = (how?: 'steer' | 'followUp') => {
 		if (!canSend()) return
-		const t = text().trim()
+		const all = settle(text().trim(), images())
 		// A shell command cannot take attachments, so they stay for the next message.
-		const [i, x] = shell() ? [[], []] : [images(), extras()]
+		const [t, i, x] = shell() ? [unmarked(all[0]), [], []] : [...all, extras()]
+		const stay = shell() ? all[1] : []
 		write('')
-		setImages(l => l.filter(y => !i.includes(y)))
+		setImages(() => [])
+		setImages(() => stay)
 		setExtras(l => l.filter(y => !x.includes(y)))
 		setSug([])
 		setGhost('')
@@ -304,16 +308,25 @@ export function Composer(p: { v: View }) {
 		prompt(id, [t, x.map(asText).join(' ')].filter(Boolean).join(t[0] === '/' ? ' ' : '\n\n'), i, how).catch(e => {
 			toast(e.message)
 			// Nothing typed is ever lost to a failed send.
-			write([t, text()].filter(Boolean).join('\n\n'))
-			setImages(l => [...i, ...l])
+			back([{ text: t, images: i }], true)
 			setExtras(l => [...x, ...l])
 		})
+	}
+	/** Puts messages back into the box. Their pictures are counted after those that are there, and keep to their marks. */
+	const back = (list: { text: string; images?: Image[] }[], first?: boolean) => {
+		const all = [...images()]
+		const said = list.map(m => {
+			const t = shift(m.text, all.length)
+			all.push(...(m.images ?? []))
+			return t
+		})
+		write((first ? [...said, text()] : [text(), ...said]).filter(Boolean).join('\n\n'))
+		setImages(() => all)
 	}
 	const stop = async () => {
 		const r = await rpc(id, 'abort_and_restore_queue')
 		const queued: any[] = [...r.steering, ...r.followUp]
-		if (queued.length) write([...queued.map(m => m.text), text()].filter(Boolean).join('\n\n'))
-		setImages(l => [...queued.flatMap(m => m.images ?? []), ...l])
+		back(queued, true)
 	}
 
 	const keys = (e: KeyboardEvent) => {
@@ -375,8 +388,7 @@ export function Composer(p: { v: View }) {
 	const unqueue = async (m: { t: string; q: string }) => {
 		const r = await rpc(id, 'remove_queued_message', { message: m.t, queue: m.q })
 		if (r.removed) {
-			write([text(), m.t].filter(Boolean).join('\n\n'))
-			setImages(l => [...l, ...(r.images ?? [])])
+			back([{ text: m.t, images: r.images }])
 		}
 	}
 	const widgets = () => Object.entries(p.v.widgets).filter(([k, l]) => l?.length && !added().panels.some(x => x.widget === k))
@@ -422,12 +434,12 @@ export function Composer(p: { v: View }) {
 						</For>
 					</div>
 				</Presence>
-				<Attached images={images()} extras={extras()} onImage={i => setImages(l => l.filter(x => x !== i))} onExtra={x => setExtras(l => l.filter(y => y !== x))} />
+				<Attached extras={extras()} onExtra={x => setExtras(l => l.filter(y => y !== x))} />
 				<div class="entry" classList={{ vim: vi()?.on }}>
-					<Show when={ghost() || MAGIC.test(text())}>
-						<div class="ghost" aria-hidden="true" ref={el => onMount(() => (el.scrollTop = area.scrollTop))}>
-							<span><Magic text={text()} /></span>
-							{ghost()}
+					<Show when={ghost() || MAGIC.test(text()) || marks(text()).some(m => m.n < images().length)}>
+						<div class="ghost" ref={el => onMount(() => (el.scrollTop = area.scrollTop))}>
+							<Chips text={text()} images={images()} write={(t, at) => (write(t, at), area.focus())} plain={t => <Magic text={t} />} />
+							<i aria-hidden="true">{ghost()}</i>
 						</div>
 					</Show>
 					<textarea
@@ -440,7 +452,7 @@ export function Composer(p: { v: View }) {
 						placeholder={p.v.asks.length ? 'Answer above, or say it here' : running() ? wide() ? 'Add something, or press Esc to stop' : 'Add something while omp works' : vibeOn(p.v) ? 'Give a direction' : p.v.st?.planModeEnabled ? 'What should be planned?' : 'What next?'}
 						onInput={input}
 						onKeyDown={keys}
-						on:beforeinput={numbering}
+						on:beforeinput={e => (numbering(e), pics.whole(e))}
 						onBlur={() => setTimeout(() => setSug([]), 150)}
 						onScroll={e => e.currentTarget.previousElementSibling?.scrollTo(0, e.currentTarget.scrollTop)}
 						onPaste={e => {

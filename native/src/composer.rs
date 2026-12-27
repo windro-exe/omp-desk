@@ -47,15 +47,21 @@ fn numbering(ctx: &Context, id: Id, text: &str) {
 /// A text field without a frame. Enter is left to whoever holds it; Shift and Enter makes a new line.
 #[allow(clippy::too_many_arguments)]
 pub fn write_in(ui: &mut Ui, kit: &mut Kit, id: Id, text: &mut String, hint: &str, size: f32, width: f32, many: bool) -> text_edit::TextEditOutput {
+    write_with(ui, kit, id, text, hint, size, width, many, &[])
+}
+#[allow(clippy::too_many_arguments)]
+pub fn write_with(ui: &mut Ui, kit: &mut Kit, id: Id, text: &mut String, hint: &str, size: f32, width: f32, many: bool, pics: &[Image]) -> text_edit::TextEditOutput {
     if many && ui.memory(|m| m.has_focus(id)) {
         numbering(ui.ctx(), id, text);
+        crate::pics::whole(ui.ctx(), id, text, pics.len());
     }
     let moving = kit.moving && !crate::chat::magic(text).is_empty();
-    let mut set = |ui: &Ui, t: &dyn TextBuffer, w: f32| ui.painter().layout_job(crate::chat::said(kit, t.as_str(), size, w));
+    let mut set = |ui: &Ui, t: &dyn TextBuffer, w: f32| ui.painter().layout_job(crate::chat::said_with(kit, t.as_str(), size, w, Some((ui.painter(), pics.len()))));
     let edit = if many { TextEdit::multiline(text) } else { TextEdit::singleline(text) };
     let look_hint = ui.visuals().weak_text_color();
     let out = edit.id(id).hint_text(RichText::new(hint).font(sans(size)).color(look_hint)).font(sans(size)).frame(Frame::NONE).margin(Margin::ZERO).desired_rows(1).desired_width(width)
         .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)).layouter(&mut set).show(ui);
+    crate::pics::chips(ui, kit, id, text, pics, &out.galley, out.galley_pos);
     in_field(ui, kit, &out.response.response, false);
     // Otherwise Escape would only leave the field, before anything here could hear it.
     let keep = EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
@@ -189,12 +195,13 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
         *s = Composer { of: v.id.clone(), ..Composer::default() };
         kit.kept.written = true;
         if !kit.kept.drafts.contains_key(&v.id) {
-            kit.kept.drafts.insert(v.id.clone(), d.prefs.drafts.get(&key).cloned().unwrap_or_default());
+            kit.kept.drafts.insert(v.id.clone(), crate::pics::strip(d.prefs.drafts.get(&key).map_or("", String::as_str), v.images.len()));
         }
     }
     let mut text = kit.kept.drafts.get(&v.id).cloned().unwrap_or_default();
     let was = text.clone();
     let id = Id::unique(("message box", &v.id));
+    crate::pics::place(&ctx, id, kit.kept, &v.id, &mut text, v.images.len());
     let shell = text.starts_with('!');
     let running = on(v, "isStreaming");
 
@@ -282,9 +289,9 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
 
     // the box, from its lower end up
     let inner = w - 24.0;
-    let set = crate::chat::said(kit, &text, 14.0, inner - 16.0);
+    let set = crate::chat::said_with(kit, &text, 14.0, inner - 16.0, Some((ui.painter(), v.images.len())));
     let lines = ui.painter().layout_job(set).size().y.clamp(23.1, ctx.content_rect().height() * 0.45);
-    let extras = if v.images.is_empty() && v.extras.is_empty() { 0.0 } else { 44.0 };
+    let extras = if v.extras.is_empty() { 0.0 } else { 44.0 };
     let well_key = s.tab.map(|t| format!("well {t}"));
     let well_to = well_key.as_ref().map_or(0.0, |k| kit.kept.tall.get(k).map_or(0.0, |t| t.1 + 12.0));
     let well = ctx.animate_value_with_time(id.with("well"), well_to, if kit.moving { 0.28 } else { 0.0 });
@@ -319,7 +326,7 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
     let mut c = ui.new_child(UiBuilder::new().id_salt("entry").max_rect(area));
     c.set_clip_rect(area.expand2(vec2(4.0, 2.0)));
     let hint = if !v.asks.is_empty() { "Answer above, or say it here" } else if running { "Add something, or press Esc to stop" } else if v.vibe() { "Give a direction" } else if on(v, "planModeEnabled") { "What should be planned?" } else { "What next?" };
-    let out = ScrollArea::vertical().id_salt("entry").max_height(lines).show(&mut c, |ui| write_in(ui, kit, id, &mut text, hint, 14.0, inner - 16.0, true)).inner;
+    let out = ScrollArea::vertical().id_salt("entry").max_height(lines).show(&mut c, |ui| write_with(ui, kit, id, &mut text, hint, 14.0, inner - 16.0, true, &v.images)).inner;
     // Tab completes and never walks off to the buttons. An empty box lets it go, and Shift with Tab always does.
     let tab = !text.is_empty() && !ctx.input(|i| i.modifiers.shift);
     ctx.memory_mut(|m| m.set_focus_lock_filter(id, EventFilter { tab, horizontal_arrows: true, vertical_arrows: true, escape: true }));
@@ -420,7 +427,7 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
     if shell {
         ui.painter().text(pos2(left, y), Align2::LEFT_CENTER, "Runs in the shell. !! keeps it from omp.", sans(12.25), look.ink3);
     }
-    let ready = !text.trim().is_empty() || !v.images.is_empty() || !v.extras.is_empty();
+    let ready = !text.trim().is_empty() || !v.extras.is_empty();
     let halts = running && !ready;
     let mut right = r.max.x - 56.0;
     if running && ready {
@@ -465,23 +472,27 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
         kit.hand.run(async move {
             let r = h.rpc(&view, "abort_and_restore_queue", json!({})).await?;
             let back: Vec<Value> = ["steering", "followUp"].iter().flat_map(|k| r[*k].as_array().cloned().unwrap_or_default()).collect();
-            let said: Vec<&str> = back.iter().filter_map(|m| m["text"].as_str()).collect();
-            let pics: Vec<Image> = back.iter().flat_map(|m| m["images"].as_array().cloned().unwrap_or_default()).filter_map(|i| Some(Image { data: i["data"].as_str()?.into(), mime: i["mimeType"].as_str()?.into() })).collect();
+            let (mut said, mut pics) = (vec![], vec![]);
+            for m in &back {
+                said.extend(m["text"].as_str().map(|t| crate::pics::shift(t, pics.len())));
+                pics.extend(images_of(&m["images"]));
+            }
             h.with(|d| {
                 if !said.is_empty() {
                     d.editor = Some((view.clone(), format!("{}\n\n", said.join("\n\n")), Join::Before));
-                }
-                if let Some(v) = d.view_mut(&view) {
-                    v.images.splice(0..0, pics);
+                    d.returned = pics;
                 }
             });
             Ok(())
         });
     }
     if let Some(how) = send.filter(|_| ready) {
-        let said = text.trim().to_string();
-        let (pics, more) = if shell { (vec![], vec![]) } else { (v.images.clone(), v.extras.clone()) };
+        // A shell command cannot take attachments, so they stay for the next message.
+        let (said, pics) = if shell { (crate::pics::strip(&text, 0), vec![]) } else { crate::pics::settle(&text, &v.images) };
+        let said = said.trim().to_string();
+        let more = if shell { vec![] } else { v.extras.clone() };
         text.clear();
+        kit.kept.placed.remove(&v.id);
         s.past = None;
         s.hints.clear();
         s.tab = None;
@@ -500,8 +511,8 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
                     // Nothing typed is ever lost to a failed send.
                     me.with(|d| {
                         d.editor = Some((view.clone(), format!("{said}\n\n"), Join::Before));
+                        d.returned = pics;
                         if let Some(v) = d.view_mut(&view) {
-                            v.images.splice(0..0, pics);
                             v.extras.splice(0..0, more);
                         }
                     });
@@ -553,7 +564,7 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
             kit.hand.run(async move {
                 let r = h.rpc(&view, "remove_queued_message", args).await?;
                 if r["removed"] == true {
-                    h.with(|d| d.editor = Some((view, said, Join::After)));
+                    h.with(|d| (d.editor, d.returned) = (Some((view, said, Join::After)), images_of(&r["images"])));
                 }
                 Ok(())
             });
@@ -657,6 +668,9 @@ fn vim_keys(ctx: &Context, id: Id, vim: &mut crate::vim::Vim, text: &mut String)
         st.store(ctx, id);
     }
 }
+fn images_of(list: &Value) -> Vec<Image> {
+    list.as_array().into_iter().flatten().filter_map(|i| Some(Image { data: i["data"].as_str()?.into(), mime: i["mimeType"].as_str()?.into() })).collect()
+}
 fn text_empty(t: &str) -> bool {
     t.trim().is_empty()
 }
@@ -669,14 +683,14 @@ pub fn with_extras(said: &str, more: &[Extra]) -> String {
 fn attached(ui: &mut Ui, kit: &mut Kit, v: &View, at: Pos2, w: f32) {
     let look = kit.look;
     let mut x = at.x;
-    let all = v.images.iter().enumerate().map(|(i, _)| ("image", "Image".to_string(), i, true)).chain(v.extras.iter().enumerate().map(|(i, e)| (match e.kind { "link" => "link", "folder" => "folder", _ => "file" }, e.name.clone(), i, false)));
-    for (icon, name, i, pic) in all {
+    for (i, e) in v.extras.iter().enumerate() {
+        let (icon, name) = (match e.kind { "link" => "link", "folder" => "folder", _ => "file" }, e.name.clone());
         let tw = wide(ui.painter(), &name, sans(13.0)).min(180.0);
         let r = Rect::from_min_size(pos2(x, at.y), vec2(tw + 62.0, 34.0));
         if r.max.x > at.x + w {
             break;
         }
-        let hit = press(ui, r, ("extra", i, pic), &format!("Take out {name}"));
+        let hit = press(ui, r, ("extra", i), &format!("Take out {name}"));
         ui.painter().rect_filled(r, 11.0, if hit.hovered() { look.glow } else { look.wash });
         art::icon(ui.painter(), icon, pos2(r.min.x + 17.0, r.center().y), 14.0, look.ink2);
         cut(ui.painter(), pos2(r.min.x + 32.0, r.center().y), &name, sans(13.0), look.fg, 180.0);
@@ -684,7 +698,7 @@ fn attached(ui: &mut Ui, kit: &mut Kit, v: &View, at: Pos2, w: f32) {
         if hit.clicked() {
             let id = v.id.clone();
             kit.later(move |_, d, _| if let Some(v) = d.view_mut(&id) {
-                if pic { drop(v.images.remove(i)) } else { drop(v.extras.remove(i)) }
+                v.extras.remove(i);
             });
         }
         x = r.max.x + 6.0;

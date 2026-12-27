@@ -1,7 +1,9 @@
 // The start screen: omp's letter over a lake that answers to what you choose, and one box that turns into whatever is being picked.
 // When a session starts, the parts travel to their places in the chat.
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
-import { Attach, Attached, filesIn, onDropped, readImages } from './Attach'
+import { Attach, Attached, filesIn, onDropped, readImages, atMarks, Chips } from './Attach'
+import { marks, strip as unmarked } from './marks'
+import { Magic } from './parts'
 import { Logo } from './dots'
 import { lake } from './lake'
 import { numbering } from './listing'
@@ -126,6 +128,10 @@ export function Start() {
 
 	onDropped(where, () => box, i => setImages(l => [...l, i]), x => setExtras(l => (l.some(y => y.value === x.value) ? l : [...l, x])))
 	const take = (list: Iterable<File>) => act(readImages(list, i => setImages(l => [...l, i])))
+	const put = (t: string, at: number) => (setText(t), (area.value = t), area.setSelectionRange(at, at), area.focus())
+	// Pictures do not outlast the page, so neither do the marks they left.
+	if (!images().length && marks(text()).length) setText(unmarked(text()))
+	const pics = atMarks(() => area, text, put, images)
 	const send = (e?: Event) => {
 		e?.preventDefault()
 		if (!ready()) return
@@ -166,8 +172,11 @@ export function Start() {
 				<Show when={open() === 'attach'}>
 					<Attach cwd={where()} files={() => filesIn(where())} extras={extras()} onImages={() => picker.click()} onToggle={x => setExtras(l => (l.some(y => y.value === x.value) ? l.filter(y => y.value !== x.value) : [...l, x]))} />
 				</Show>
-				<Attached images={images()} extras={extras()} onImage={i => setImages(l => l.filter(x => x !== i))} onExtra={x => setExtras(l => l.filter(y => y !== x))} />
-				<textarea ref={area} hidden={!!open()} rows="1" aria-label="First message" placeholder={hint() || mode().say} value={text()} on:beforeinput={numbering} onInput={e => setText(e.currentTarget.value)} onKeyDown={e => e.key === 'Enter' && !e.shiftKey && !e.isComposing && wide() && send(e)} onPaste={e => { const f = [...(e.clipboardData?.files ?? [])]; if (f.length) (e.preventDefault(), take(f)) }} />
+				<Attached extras={extras()} onExtra={x => setExtras(l => l.filter(y => y !== x))} />
+				<div class="st-entry" hidden={!!open()}>
+				<Show when={marks(text()).some(m => m.n < images().length)}><div class="ghost"><Chips text={text()} images={images()} write={put} plain={t => <Magic text={t} />} /></div></Show>
+				<textarea ref={area} rows="1" aria-label="First message" placeholder={hint() || mode().say} value={text()} on:beforeinput={e => (numbering(e), pics.whole(e))} onScroll={e => e.currentTarget.previousElementSibling?.scrollTo(0, e.currentTarget.scrollTop)} onInput={e => setText(e.currentTarget.value)} onKeyDown={e => e.key === 'Enter' && !e.shiftKey && !e.isComposing && wide() && send(e)} onPaste={e => { const f = [...(e.clipboardData?.files ?? [])]; if (f.length) (e.preventDefault(), take(f)) }} />
+				</div>
 				<div class="st-row">
 					<input ref={picker} type="file" accept="image/*" multiple hidden onChange={e => (take([...(e.currentTarget.files ?? [])]), (e.currentTarget.value = ''))} />
 					<IconButton icon="paperclip" label="Attach a file, folder, image or link" tip="up" active={open() === 'attach'} onClick={() => flip('attach')} />

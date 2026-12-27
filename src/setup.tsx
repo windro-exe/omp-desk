@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, Show } from 'solid-js'
 import { added } from './addons'
 import { asText, type Extra } from './Attach'
 import { Logo, logoOf } from './dots'
+import { settle } from './marks'
 import { twins, type Listed } from './Models'
 import { prefs, setPref, type Prefs } from './prefs'
 import { act, ask, command, newSession, prompt, quietly, recentFolders, setEditorText, setView, state, toast, toggleVibe, type Image } from './store'
@@ -48,10 +49,11 @@ export const where = () => cwd() || recentFolders()[0] || state.home
 export const pickModel = (m: Listed) => setPicked(m.selector)
 export const fetchModels = async () => models().length || setModels(((await ask('models')) as (Listed & { kind?: string })[]).filter(m => m.kind === 'chat'))
 
-export const ready = () => state.link === 'open' && (!!text().trim() || (mode().id !== 'goal' && images().length + extras().length > 0))
+export const ready = () => state.link === 'open' && (!!text().trim() || (mode().id !== 'goal' && extras().length > 0))
 export function start(carry: () => void) {
 	if (!ready()) return
-	const [said, i, x, m, how, to, extra] = [text().trim(), images(), extras(), picked() && model(), mode().id, level() && effort(), SWITCHES().filter(s => switches().includes(s.id))]
+	const [said, i] = settle(text().trim(), images())
+	const [x, m, how, to, extra] = [extras(), picked() && model(), mode().id, level() && effort(), SWITCHES().filter(s => switches().includes(s.id))]
 	const up = newSession(where())
 	const id = state.current
 	carry()

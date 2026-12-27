@@ -2,6 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Index, Mat
 import { fromEntries, type Convo } from './convo'
 import { Island, Lettering } from './line'
 import { highlight, languageOf, Markdown } from './Markdown'
+import { strip as unmarked } from './marks'
 import { added, AddedPanel } from './addons'
 import { agent, askText, panel, panels, see, seen, setAgent, setOverlay, setPanel, type Panel } from './panel'
 import { Choice } from './parts'
@@ -432,7 +433,7 @@ function Tree(p: { v: View }) {
 		const r = await command(p.v.id, 'navigate_tree', { entryId, summarize })
 		if (r.cancelled) return
 		await reload(p.v.id)
-		if (r.editorText) setEditorText({ view: p.v.id, text: r.editorText })
+		if (r.editorText) setEditorText({ view: p.v.id, text: unmarked(r.editorText) })
 		refetch()
 	}
 	const relabel = async (n: Node) => {

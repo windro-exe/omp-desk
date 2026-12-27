@@ -52,6 +52,8 @@ export const askText = (title: string, value = '', verb = 'Save') =>
 export type Draft = { text: string; at: number | null }
 export const [drafts, setDrafts] = createSignal<Record<string, Draft>>({})
 /** What a reload would lose, while it waits for a yes. */
+/** The picture that is shown over the page. */
+export const [looking, setLooking] = createSignal<{ data: string; mimeType: string }>()
 export const [losing, setLosing] = createSignal('')
 
 /** A saved session that waits for a yes before it goes to the bin. */

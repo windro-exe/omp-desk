@@ -201,6 +201,8 @@ pub struct Desk {
     pub capture: Option<Capture>,
     /// Text for the composer. It replaces what is there unless told which side of it to join.
     pub editor: Option<(String, String, Join)>,
+    /// The pictures that belong to that text.
+    pub returned: Vec<Image>,
     /// What was dictated so far, for the composer that asked.
     pub dictated: Option<(String, bool)>,
     waiting: HashMap<String, Vec<oneshot::Sender<Result<(), String>>>>,
@@ -871,8 +873,10 @@ impl Hand {
     /// `how` says what a message does while omp works: `steer` joins in, `followUp` waits for the end.
     pub async fn prompt(&self, id: &str, message: &str, images: Vec<Image>, how: Option<&str>) -> Result<(), String> {
         let running = self.with(|d| {
-            d.prefs.history.retain(|h| h != message);
-            d.prefs.history.insert(0, message.into());
+            // A picture is not kept, so neither is its mark.
+            let words = crate::pics::strip(message, 0);
+            d.prefs.history.retain(|h| *h != words);
+            d.prefs.history.insert(0, words);
             d.prefs.history.truncate(200);
             let v = d.view_mut(id)?;
             let running = v.st["isStreaming"] == true;

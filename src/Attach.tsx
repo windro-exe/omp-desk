@@ -1,5 +1,7 @@
 // What the paperclip opens: files and folders on the computer, images from this device, and links.
-import { createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { mark, marks } from './marks'
+import { setLooking } from './panel'
 import { Choice } from './parts'
 import { act, ask, isDesktop, nameOf, short, state, toast, wide, type Image } from './store'
 import { Icon, IconButton, mention, rank } from './ui'
@@ -78,18 +80,81 @@ function inside(cwd: string, path: string) {
 	return path.toLowerCase().startsWith(root.toLowerCase()) ? path.slice(root.length).replaceAll('\\', '/') : path
 }
 
-/** What goes along with the message; a press takes it out again. */
-export const Attached = (p: { images: Image[]; extras: Extra[]; onImage: (i: Image) => void; onExtra: (x: Extra) => void }) => (
-	<Show when={p.images.length || p.extras.length}>
-		<div class="attached">
-			<For each={p.images}>
-				{img => (
-					<button type="button" aria-label="Remove image" title="Remove" onClick={() => p.onImage(img)}>
-						<img src={`data:${img.mimeType};base64,${img.data}`} alt="" />
-						<Icon name="x" size={12} />
-					</button>
+/** Keeps the pictures of a message box at their marks in its text. */
+export function atMarks(area: () => HTMLTextAreaElement, text: () => string, write: (text: string, caret: number) => void, images: () => Image[]) {
+	let seen = 0
+	const place = () => {
+		const [n, there] = [images().length, marks(text()).map(m => m.n)]
+		for (let i = seen; i < n; i++) {
+			if (there.includes(i)) continue
+			const [t, at] = [text(), area().selectionStart]
+			const put = `${/\S$/.test(t.slice(0, at)) ? ' ' : ''}${mark(i)}${/^\s/.test(t.slice(at)) ? '' : ' '}`
+			write(t.slice(0, at) + put + t.slice(at), at + put.length)
+		}
+		seen = n
+	}
+	onMount(() => createEffect(on(() => images().length, place)))
+	const mine = () => marks(area().value).filter(m => m.n < images().length)
+	// The caret never stands inside a mark.
+	let last = 0
+	const over = () => {
+		const el = area()
+		if (document.activeElement !== el) return
+		const [a, b] = [el.selectionStart, el.selectionEnd]
+		const m = mine().find(m => (m.from < a && a < m.to) || (m.from < b && b < m.to))
+		if (m) a === b ? el.setSelectionRange(last === m.to ? m.from : m.to, last === m.to ? m.from : m.to) : el.setSelectionRange(Math.min(a, m.from < a && a < m.to ? m.from : a), m.from < b && b < m.to ? m.to : b, el.selectionDirection)
+		last = el.selectionStart
+	}
+	document.addEventListener('selectionchange', over)
+	onCleanup(() => document.removeEventListener('selectionchange', over))
+	return {
+		/** Every picture without a mark gets one, also those that had theirs before. */
+		again: () => ((seen = 0), place()),
+		/** Deleting beside a mark takes all of it. */
+		whole: (e: InputEvent) => {
+			const el = area()
+			const at = el.selectionStart
+			const m = at === el.selectionEnd && mine().find(m => (e.inputType === 'deleteContentBackward' && m.to === at) || (e.inputType === 'deleteContentForward' && m.from === at))
+			if (!m) return
+			e.preventDefault()
+			el.setSelectionRange(m.from, m.to)
+			document.execCommand('delete')
+		},
+	}
+}
+
+/** Lies over a message box: a chip on the mark of each picture. A press shows the picture; only the cross takes it out. */
+export function Chips(p: { text: string; images: Image[]; write: (text: string, caret: number) => void; plain: (text: string) => JSX.Element }) {
+	const parts = createMemo(() => {
+		const here = marks(p.text).filter(m => m.n < p.images.length)
+		return here.map((m, i) => ({ ...m, before: p.text.slice(here[i - 1]?.to ?? 0, m.from) }))
+	})
+	const out = (m: { from: number; to: number }) => p.write(p.text.slice(0, m.from) + p.text.slice(m.to).replace(/^ /, ''), m.from)
+	return (
+		<>
+			<For each={parts()}>
+				{m => (
+					<>
+						<span>{p.plain(m.before)}</span>
+						<span class="pic">
+							{p.text.slice(m.from, m.to)}
+							<span class="pic-chip">
+								<button type="button" aria-label="Show image" onClick={() => setLooking(p.images[m.n])}><img src={`data:${p.images[m.n].mimeType};base64,${p.images[m.n].data}`} alt="" />Image</button>
+								<button type="button" aria-label="Remove image" onPointerDown={e => e.preventDefault()} onClick={() => out(m)}><Icon name="x" size={11} /></button>
+							</span>
+						</span>
+					</>
 				)}
 			</For>
+			<span>{p.plain(p.text.slice(parts().at(-1)?.to ?? 0))}</span>
+		</>
+	)
+}
+
+/** The files, folders and links that go along with the message; a press takes one out again. */
+export const Attached = (p: { extras: Extra[]; onExtra: (x: Extra) => void }) => (
+	<Show when={p.extras.length}>
+		<div class="attached">
 			<For each={p.extras}>
 				{x => (
 					<button type="button" class="extra" aria-label={`Remove ${x.value}`} title={x.value} onClick={() => p.onExtra(x)}>

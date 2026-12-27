@@ -1,5 +1,6 @@
 import { cross } from './crossing'
 import { talk } from './Beside'
+import { settle } from './marks'
 import { dialog, drafts, openBox, overlay, page, panel, setChosen, setLosing, setOverlay, setPanel, setSheet, setShelf, sheet, type Panel } from './panel'
 import { prefs, setPref } from './prefs'
 import { extras, images } from './setup'
@@ -21,8 +22,9 @@ export function startAgain() {
 }
 /** Loads the app again. What cannot come back is asked about first; words in a message box are kept. */
 const reloadApp = () => {
+	const shown = (draft: string, all: unknown[]) => settle(prefs.drafts[draft] ?? '', all)[1].length > 0
 	const lost = [
-		(images().length || extras().length || Object.values(state.views).some(v => v.images.length || v.extras.length)) && 'What you attached to a message you have not sent is let go.',
+		(shown('', images()) || extras().length || Object.values(state.views).some(v => shown(v.path ?? v.cwd, v.images) || v.extras.length)) && 'What you attached to a message you have not sent is let go.',
 		Object.keys(drafts()).length > 0 && 'A file you changed in the instructions is not saved yet.',
 	].filter(Boolean)
 	lost.length ? setLosing(lost.join(' ')) : startAgain()

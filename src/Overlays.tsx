@@ -1,7 +1,7 @@
 import { createMemo, createResource, createSignal, For, lazy, Match, onCleanup, onMount, Show, Switch as Pick } from 'solid-js'
 import { Compact, Modes, Palette } from './Commands'
 import { Island, Lettering } from './line'
-import { dialog, doomed, earlier, losing, page, question, setDoomed, setEarlier, setLosing, setOverlay } from './panel'
+import { dialog, doomed, earlier, looking, losing, page, question, setDoomed, setEarlier, setLooking, setLosing, setOverlay } from './panel'
 import { setCwd } from './setup'
 import { Choice, Pi } from './parts'
 import { act, addressOf, ask, copyPath, ensure, family, forget, here, hostName, hosts, isDesktop, isHidden, join, leave, nameOf, newSession, openTabs, pairingIn, parsePairing, recentFolders, rpc, setView, short, state, toast, view, reaches, type Session } from './store'
@@ -394,6 +394,7 @@ export function Overlays() {
 			</Show>
 			<Show when={doomed()} keyed><Delete /></Show>
 			<Show when={losing()}><Reload /></Show>
+			<Show when={looking()} keyed>{i => <Dialog label="Image" class="looking" onClose={() => setLooking()}><button type="button" aria-label="Close" onClick={() => setLooking()}><img src={`data:${i.mimeType};base64,${i.data}`} alt="" /></button></Dialog>}</Show>
 			<Show when={earlier()} keyed>{s => <Earlier s={s} />}</Show>
 		</>
 	)

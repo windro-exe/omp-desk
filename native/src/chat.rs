@@ -48,14 +48,14 @@ fn save(dir: &str, raw: &[u8], mime: &str) -> std::io::Result<String> {
     }
     unreachable!()
 }
-/// A picture from a message: small until pressed. It is read in the background, once.
-pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, mime: &str, left: f32, width: f32) {
+/// Has a picture read in the background, once.
+fn load(ctx: &Context, kit: &Kit, data: &str) -> String {
     let key = key_of(data);
     let pics = kit.kept.pics.clone();
     let mut all = pics.lock().unwrap();
     if !all.contains_key(&key) {
         all.insert(key.clone(), Pic::Coming);
-        let (h, ctx, data, pics, key) = (kit.hand.clone(), ui.ctx().clone(), data.to_string(), pics.clone(), key.clone());
+        let (h, ctx, data, pics, key) = (kit.hand.clone(), ctx.clone(), data.to_string(), pics.clone(), key.clone());
         kit.hand.run(async move {
             let read = async {
                 let raw = bytes(&h, data).await?;
@@ -66,12 +66,24 @@ pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, mime: &str, left: f32, wi
                     Some(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img))
                 }).await.ok()?
             };
-            let pic = read.await.map_or(Pic::Lost, |i| Pic::Here(ctx.load_texture(&key, i, TextureOptions::LINEAR)));
+            let pic = read.await.map_or(Pic::Lost, |i| Pic::Here(ctx.load_texture(&key, i, TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear)))));
             pics.lock().unwrap().insert(key, pic);
             ctx.request_repaint();
             Ok(())
         });
     }
+    drop(all);
+    key
+}
+pub fn texture(ctx: &Context, kit: &Kit, data: &str) -> Option<TextureHandle> {
+    let key = load(ctx, kit, data);
+    if let Pic::Here(t) = &kit.kept.pics.lock().unwrap()[&key] { Some(t.clone()) } else { None }
+}
+/// A picture from a message: small until pressed.
+pub fn picture(ui: &mut Ui, kit: &mut Kit, data: &str, mime: &str, left: f32, width: f32) {
+    let key = load(ui.ctx(), kit, data);
+    let pics = kit.kept.pics.clone();
+    let all = pics.lock().unwrap();
     match &all[&key] {
         Pic::Here(t) => {
             let full = format!("pic {key}");
@@ -513,7 +525,7 @@ fn mentions(text: &str) -> Vec<std::ops::Range<usize>> {
 fn plated(mut job: text::LayoutJob, look: &crate::theme::Look, size: f32) -> text::LayoutJob {
     let mut after = false;
     for s in &mut job.sections {
-        let file = s.format.color == look.accent_text && job.text[s.byte_range.start.0..].starts_with('@');
+        let file = s.format.color == look.accent_text && job.text[s.byte_range.start.0..].starts_with(['@', '[']);
         if file || after {
             s.leading_space = crate::md::CHIP;
         }
@@ -526,17 +538,26 @@ fn plated(mut job: text::LayoutJob, look: &crate::theme::Look, size: f32) -> tex
 }
 /// What you said, with the words omp acts on and the files marked.
 pub fn said(kit: &mut Kit, text: &str, size: f32, width: f32) -> text::LayoutJob {
+    said_with(kit, text, size, width, None)
+}
+/// The same for a message box, where the marks of its first pictures leave room for their chips.
+pub fn said_with(kit: &mut Kit, text: &str, size: f32, width: f32, pics: Option<(&Painter, usize)>) -> text::LayoutJob {
     let look = kit.look;
     let mut job = say("", sans(size), size * 1.5, look.fg, width);
-    let ink = |c: Color32| TextFormat { font_id: sans(size), line_height: Some(size * 1.5), color: c, ..Default::default() };
+    let ink = |c: Color32| TextFormat { font_id: sans(size), line_height: Some(size * 1.5), color: c, valign: Align::Center, ..Default::default() };
     let mut from = 0;
     let files = mentions(text);
     let mut marks: Vec<_> = magic(text).into_iter().map(|m| (m.0, false)).filter(|m| !files.iter().any(|f| f.contains(&m.0.start))).collect();
-    marks.extend(files.iter().map(|f| (f.clone(), true)));
+    marks.extend(files.iter().cloned().chain(crate::pics::marks(text).into_iter().map(|m| m.0)).map(|f| (f, true)));
     marks.sort_by_key(|m| m.0.start);
     for (r, file) in marks {
         job.append(&text[from..r.start], 0.0, ink(look.fg));
         from = r.end;
+        if let Some((p, n)) = pics && crate::pics::marks(&text[r.clone()]).first().is_some_and(|m| m.0.start == 0 && m.1 < n) {
+            // A space that does not break keeps it in one line.
+            job.append(&text[r.clone()].replace(' ', "\u{a0}"), 0.0, crate::pics::room(p, &text[r]));
+            continue;
+        }
         if file {
             job.append(&text[r], 0.0, ink(look.accent_text));
             continue;

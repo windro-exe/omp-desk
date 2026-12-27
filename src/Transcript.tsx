@@ -3,6 +3,7 @@ import type { Block, Item } from './convo'
 import { Island, Swarm } from './line'
 import { asks, Markdown } from './Markdown'
 import { Marks } from './Margin'
+import { strip as unmarked } from './marks'
 import { Magic, Thought, Work } from './parts'
 import { copying, offer, quote, selecting, wordsOf } from './Names'
 import { moving, prefs } from './prefs'
@@ -30,7 +31,7 @@ export async function goBack(v: View, item: Extract<Item, { k: 'user' }>, type: 
 	const r = await command(v.id, type, { entryId })
 	if (r.cancelled) return
 	await reload(v.id)
-	if (type === 'branch') setEditorText({ view: v.id, text: text ?? r.text ?? textOf(item.blocks) })
+	if (type === 'branch') setEditorText({ view: v.id, text: unmarked(text ?? r.text ?? textOf(item.blocks)) })
 	else toast('Continuing in a copy of this session', 'info')
 }
 

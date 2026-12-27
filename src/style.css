@@ -279,8 +279,10 @@ body.st-going .blank { visibility: hidden; }
 /* one box: it holds your words, or what you are picking */
 .st-box { width: 100%; overflow: hidden; border-radius: 24px; background: var(--lift); }
 .st-box.open { padding: 14px; }
-.st-box textarea, .st-box textarea:focus-visible { width: 100%; min-height: 0; padding: 16px 22px 6px; line-height: 1.5; outline: 0; resize: none; background: none; }
-.st-box textarea[hidden] { display: none; }
+.st-entry { position: relative; }
+.st-entry .ghost { font: inherit; white-space: pre-wrap; overflow-wrap: break-word; }
+.st-box :is(textarea, textarea:focus-visible, .ghost) { width: 100%; min-height: 0; padding: 16px 22px 6px; line-height: 1.5; outline: 0; resize: none; background: none; }
+.st-entry[hidden] { display: none; }
 .st-box .attached { padding: 14px 16px 0; }
 .st-box:has(.attached) { --taken: 76px; }
 .st-box.open .attached { padding: 10px 0 0; }
@@ -379,6 +381,18 @@ body.st-going .blank { visibility: hidden; }
 .ghost { overflow: hidden; }
 .ghost span { visibility: hidden; }
 .ghost mark, .ghost mark span { visibility: visible; font-weight: inherit; }
+.ghost i { font-style: normal; }
+/* a picture in the text: its mark keeps the place, the chip lies over it */
+.ghost .pic { position: relative; }
+.ghost .pic-chip { position: absolute; inset: 50% -1px auto; height: 24px; translate: 0 -50%; display: flex; visibility: visible; border-radius: 7px; background: var(--lift2); color: var(--fg); font-size: 12px; line-height: 1; pointer-events: auto; animation: open .45s var(--lively); }
+.pic-chip button { display: flex; align-items: center; gap: 5px; }
+.pic-chip button:first-child { flex: 1; min-width: 0; padding-left: 3px; }
+.pic-chip button:last-child { justify-content: center; width: 19px; color: var(--ink3); }
+.pic-chip button:last-child:hover { color: var(--fg); }
+.pic-chip img { flex: none; width: 18px; height: 18px; border-radius: 5px; object-fit: cover; }
+dialog.looking { width: fit-content; max-width: calc(100vw - 32px); max-height: calc(100dvh - 48px); border-radius: 14px; background: none; }
+.looking .dialog-body { padding: 0; overflow: hidden; }
+.looking img { display: block; max-width: calc(100vw - 32px); max-height: calc(100dvh - 48px); object-fit: contain; }
 .composer-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .composer-row .icon-button:not(:hover, .active) { color: var(--ink3); }
 .composer-row > .spacer:has(+ .spacer) { display: none; }
@@ -417,7 +431,6 @@ button.later:hover { background: var(--wash); color: var(--fg); }
 .suggest [aria-selected=true], .pick[aria-selected=true] { background: var(--wash); }
 .attached { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 8px 10px; }
 .attached button { position: relative; border-radius: 10px; overflow: hidden; animation: open .45s var(--lively); }
-.attached img { display: block; width: 58px; height: 58px; object-fit: cover; }
 /* files, folders and links on their way with the message */
 .attached .extra { display: flex; align-items: center; gap: 8px; max-width: 260px; min-height: 34px; padding: 0 10px; background: var(--lift2); }
 .attached .extra span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -446,7 +459,6 @@ button.later:hover { background: var(--wash); color: var(--fg); }
 .attach-drop { display: grid; justify-items: center; align-content: center; gap: 6px; height: min(250px, 32vh); border-radius: 14px; background: var(--wash); transition: background .25s; }
 .attach-drop:hover { background: var(--lift2); }
 .attach-drop .icon { color: var(--accent-text); }
-.attached button:not(.extra) .icon { position: absolute; top: 3px; right: 3px; padding: 1px; border-radius: 5px; background: var(--bg); }
 .queue { display: grid; padding: 0 12px; }
 .queue li { display: flex; align-items: center; gap: 12px; min-height: 34px; }
 .queue span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1567,7 +1579,7 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 	.chat-side { grid-area: 2 / 1 / 3 / 3; margin-left: -44px; }
 	.models-top .chip span { display: none; }
 	.facts div { min-height: 40px; }
-	input:not([type=color], [type=range]), textarea, .entry textarea { font-size: max(16px, 1.1rem); }
+	input:not([type=color], [type=range]), textarea, .entry textarea, .st-entry .ghost { font-size: max(16px, 1.1rem); }
 	.entry textarea, .entry textarea:focus-visible { min-height: 40px; font-size: max(16px, 1.1rem); }
 	.to-end { left: auto; right: 16px; margin: 0; width: 40px; height: 40px; }
 	.timeline { height: 40px; }
@@ -1622,6 +1634,8 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 	dialog, dialog[class] { width: 100vw; margin: auto 0 0; border-radius: 20px 20px 0 0; max-height: 92dvh; }
 	dialog[open] { animation: below .42s var(--firm); }
 	dialog.picker { height: 92dvh; margin-top: auto; }
+	dialog.looking[class] { width: fit-content; margin: auto; border-radius: 14px; animation: come .5s var(--spring); }
+	.looking .dialog-body { padding: 0; }
 	.picker-list { height: auto; flex: 1; max-height: none; }
 	.dialog-body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 	.folder-panes { grid-template-columns: minmax(0, 1fr); }

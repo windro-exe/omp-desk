@@ -4,6 +4,7 @@ import { createStore, produce, reconcile } from 'solid-js/store'
 import type { Extra } from './Attach'
 import { applyFrame, cutOff, fromEntries, note, stillLive, type Convo } from './convo'
 import { Link, type Endpoint, type LinkState } from './link'
+import { strip as unmarked } from './marks'
 import { prefs, setPref } from './prefs'
 import { setUserThemes } from './theme'
 import { copyText } from './ui'
@@ -641,7 +642,9 @@ export async function command<T = any>(id: string, type: string, params?: object
 export type Image = { type: 'image'; data: string; mimeType: string }
 export async function prompt(id: string, message: string, images: Image[], how?: 'steer' | 'followUp') {
 	const v = state.views[id]
-	setPref('history', [message, ...prefs.history.filter(h => h !== message)].slice(0, 200))
+	// A picture is not kept, so neither is its mark.
+	const words = unmarked(message)
+	setPref('history', [words, ...prefs.history.filter(h => h !== words)].slice(0, 200))
 	const running = !!v.st?.isStreaming
 	if (!running) setView(id, 'sending', (s: string[]) => [...s, message])
 	try {

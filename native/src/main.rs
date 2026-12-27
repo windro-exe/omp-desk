@@ -27,6 +27,7 @@ mod map;
 mod md;
 mod pages;
 mod pen;
+mod pics;
 mod plugs;
 mod prefs;
 mod providers;
@@ -161,7 +162,7 @@ impl App {
         dress(&cc.egui_ctx, &look);
         fonts::set(&cc.egui_ctx, &prefs.sans, &prefs.mono);
         let mut start = start::Start::new([look.fg, look.accent, look.peak].map(rgb));
-        start.text = prefs.drafts.get("").cloned().unwrap_or_default();
+        start.text = pics::strip(prefs.drafts.get("").map_or("", String::as_str), 0);
         let picked: std::sync::Arc<std::sync::Mutex<String>> = std::sync::Arc::default();
         cc.egui_ctx.add_plugin(Picks(picked.clone()));
         Self {
@@ -243,7 +244,8 @@ impl App {
                 if working > 0 {
                     lost.push(format!("omp is working in {}. It stops for a moment and goes on where it was.", if working == 1 { "a session".into() } else { format!("{working} sessions") }));
                 }
-                if held(self.start.images.len(), self.start.extras.len()) || d.views.iter().any(|v| held(v.images.len(), v.extras.len())) {
+                let shown = |text: Option<&String>, n: usize| text.map_or(0, |t| pics::marks(t).iter().filter(|m| m.1 < n).count());
+                if held(shown(Some(&self.start.text), self.start.images.len()), self.start.extras.len()) || d.views.iter().any(|v| held(shown(self.kept.drafts.get(&v.id), v.images.len()), v.extras.len())) {
                     lost.push("What you attached to a message you have not sent is let go.".into());
                 }
                 if self.settings.guide.unsaved() {
@@ -446,7 +448,19 @@ impl eframe::App for App {
             return;
         }
         if let Some((view, text, join)) = d.editor.take() {
-            let t = self.kept.drafts.entry(view).or_default();
+            // Pictures that come back stand after those that are there, and keep to their marks.
+            let mut pics = std::mem::take(&mut d.returned);
+            let text = pics::strip(&text, pics.len());
+            let had = d.view_mut(&view).map_or(vec![], |v| std::mem::take(&mut v.images));
+            let t = self.kept.drafts.entry(view.clone()).or_default();
+            let (now, mut all) = if matches!(join, Join::Replace) { (String::new(), had) } else { pics::settle(t, &had) };
+            let text = pics::shift(&text, all.len());
+            all.append(&mut pics);
+            if let Some(v) = d.view_mut(&view) {
+                v.images = all;
+            }
+            self.kept.placed.remove(&view);
+            *t = now;
             *t = match join {
                 Join::Replace => text,
                 Join::Before => format!("{text}{t}").trim_end_matches('\n').into(),
@@ -468,7 +482,7 @@ impl eframe::App for App {
         hold::strip(ui, window, self.kept.menu.is_some());
         let moving = front && !held && d.prefs.moving();
         // An open dialog has the keys to itself.
-        let front = front && self.kept.sheet.is_none();
+        let front = front && self.kept.sheet.is_none() && self.kept.looking.is_none();
         let rail = !d.prefs.sidebar || window.width() < 900.0;
         let wide = ctx.animate_value_with_time(Id::unique("side"), if rail { 78.0 } else { d.prefs.sidebar_width.clamp(220.0, 420.0) }, if moving { 0.28 } else { 0.0 });
         self.wide = wide;
@@ -530,6 +544,7 @@ impl eframe::App for App {
         carried(ui, &mut kit, &d, &mut self.side.carry, stage, self.page.is_empty());
         self.sheets.show(ui, &mut kit, &d, home && self.page.is_empty());
         dialogs(ui, &mut kit, window);
+        pics::show(ui, &mut kit);
         delete(ui, &mut kit, &d);
         toasts(ui, &mut kit, &d, window);
         menus(ui, &mut kit, window);

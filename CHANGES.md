@@ -2,6 +2,12 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.3 (27 December 2026)
+
+- A picture you paste, drop or attach stands in your text, where you put it, as a small chip with the picture on it. You can write before, between and after pictures, as in omp's terminal, and omp learns which one you mean.
+- Pressing the chip shows the picture large. Only its cross, or deleting it like a letter, takes it out.
+- Messages you take back to edit keep their pictures.
+
 ## 0.7.2 (27 December 2026)
 
 - Reload the app with Ctrl+R, the new button at the foot of the sidebar, or the command menu. It comes back to your session with the message you were typing. When omp is working, it asks first, and omp then goes on where it was.

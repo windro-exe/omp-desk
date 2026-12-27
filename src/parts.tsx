@@ -269,8 +269,8 @@ export function Dial(p: { levels: string[]; value: string; now?: string; onPick:
 /** Words omp acts on, but not inside a path or a name. */
 export const MAGIC = /(?<![\w/\\.:-])(ultrathink|chillax|orchestrate|workflowz|jevify)(?![\w/\\(:-]|\.\w)/
 
-/** A file or folder named with `@`: up to the next space, or in quotes. */
-const FILE = /((?<![^\s(])@(?:"[^"\n]*[/\\.][^"\n]*"|[^\s"]*[/\\.]\S*[^\s.,;:!?)]|[^\s"]*[/\\]))/
+/** A file or folder named with `@`: up to the next space, or in quotes. Or the mark of a picture. */
+const FILE = /((?<![^\s(])@(?:"[^"\n]*[/\\.][^"\n]*"|[^\s"]*[/\\.]\S*[^\s.,;:!?)]|[^\s"]*[/\\])|\[Image #\d+\])/
 
 const WORDS: Record<string, string> = { ultrathink: 'Thinks as hard as it can', chillax: 'Thinks only briefly', orchestrate: 'Hands the work to agents', workflowz: 'Runs agents in planned steps', jevify: 'Judges a long list in one go' }
 /** What a word does, unless it is switched off in the settings. */

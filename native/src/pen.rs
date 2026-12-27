@@ -49,7 +49,7 @@ pub fn quoting(view: &str, text: String) -> Choice {
     let view = view.to_string();
     choice("quote", "Quote in message", move |_, _, k| {
         let said = k.drafts.entry(view).or_default();
-        *said = quoted(said, &text);
+        *said = quoted(said, &crate::pics::strip(&text, 0));
         k.written = true;
     })
 }
@@ -154,6 +154,10 @@ pub struct Kept {
     pub guide: Option<String>,
     /// What is typed into each view's box.
     pub drafts: HashMap<String, String>,
+    /// How many pictures of each box have had their place in its text.
+    pub placed: HashMap<String, usize>,
+    /// The picture that is shown over the window.
+    pub looking: Option<String>,
     pub panel: Option<&'static str>,
     /// The subagent that is open in its panel.
     pub agent: String,
