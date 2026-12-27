@@ -1,10 +1,10 @@
 import { createMemo, createResource, createSignal, For, lazy, Match, onCleanup, onMount, Show, Switch as Pick } from 'solid-js'
 import { Compact, Modes, Palette } from './Commands'
 import { Island, Lettering } from './line'
-import { dialog, doomed, earlier, page, question, setDoomed, setEarlier, setOverlay, setPage } from './panel'
+import { dialog, doomed, earlier, page, question, setDoomed, setEarlier, setOverlay } from './panel'
 import { setCwd } from './setup'
 import { Choice, Pi } from './parts'
-import { act, addressOf, ask, copyPath, ensure, family, forget, here, hostName, hosts, isDesktop, isHidden, join, leave, nameOf, newSession, openSession, openTabs, pairingIn, parsePairing, recentFolders, rpc, setView, short, state, toast, view, reaches, type Session } from './store'
+import { act, addressOf, ask, copyPath, ensure, family, forget, here, hostName, hosts, isDesktop, isHidden, join, leave, nameOf, newSession, openTabs, pairingIn, parsePairing, recentFolders, rpc, setView, short, state, toast, view, reaches, type Session } from './store'
 import { open } from './Sidebar'
 import { GREY } from './theme'
 import { ago, Dialog, duration, Icon, IconButton, Picker, rank, Switch } from './ui'
@@ -339,7 +339,7 @@ const Earlier = (p: { s: Session }) => (
 		<h2>Earlier versions</h2>
 		<p>Each is this conversation as it was before you went back in it.</p>
 		<ul>
-			<For each={p.s.versions}>{v => <li><button type="button" class="option" onClick={() => (setEarlier(), setPage(''), act(openSession({ path: v.path, cwd: p.s.cwd })))}><span>{v.said || 'Without a message'}</span><time>{ago(v.last)}</time></button></li>}</For>
+			<For each={p.s.versions}>{v => <li><button type="button" class="option" onClick={() => (setEarlier(), open({ path: v.path, cwd: p.s.cwd }))}><span>{v.said || 'Without a message'}</span><time>{ago(v.last)}</time></button></li>}</For>
 		</ul>
 	</Dialog>
 )
