@@ -142,6 +142,10 @@ impl Start {
                             me.with(|d| d.toast(format!("{}: {e}", level_name(s)), crate::convo::Level::Error));
                         }
                     }
+                    if how != "goal" && images.is_empty() && extras.is_empty() && crate::views::opens(&said).is_some() {
+                        me.with(|d| d.typed = Some((id.clone(), said.clone())));
+                        return Ok(());
+                    }
                     let whole = if how == "goal" { with_extras(&format!("/goal {said}"), &extras) } else { with_extras(&said, &extras) };
                     me.prompt(&id, &whole, images.clone(), None).await
                 };

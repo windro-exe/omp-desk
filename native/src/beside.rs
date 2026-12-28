@@ -25,7 +25,7 @@ pub struct Give {
 }
 pub const GIVE: [Give; 5] = [
     Give { name: "tan", icon: "git-fork", title: "Send off a side agent", text: "It knows this conversation, works on its own and reports back. You go on here.", hint: "What should it do?", go: "Send it off", empty: false, tests: false },
-    Give { name: "omfg", icon: "scale", title: "Never again", text: "omp turns what annoys you into a rule. It tries the rule on this conversation and asks before it saves.", hint: "Stop writing comments that repeat the code", go: "Write the rule", empty: false, tests: false },
+    Give { name: "omfg", icon: "scale", title: "Write a rule", text: "Say roughly what omp keeps doing wrong. It writes the full rule, tries it on this conversation and asks you before it saves.", hint: "Stop writing comments that repeat the code", go: "Write the rule", empty: false, tests: false },
     Give { name: "cleanse", icon: "brush-cleaning", title: "Clean up", text: "Runs the project’s own checkers, then sends agents to fix what they find.", hint: "Leave empty to pick a checker, or say what to look for", go: "Start", empty: true, tests: true },
     Give { name: "guided-goal", icon: "target", title: "Find the goal together", text: "omp asks you a few questions, then sets the goal and works until it is met.", hint: "Roughly, what should be true at the end?", go: "Start the talk", empty: true, tests: false },
     Give { name: "ratchet", icon: "gauge", title: "Improve an AI flow", text: "omp builds a measure for one of your AI flows, then improves the flow against it without you.", hint: "Which flow, and what should get better?", go: "Start", empty: true, tests: false },
@@ -72,7 +72,7 @@ pub fn giving(ui: &mut Ui, kit: &mut Kit, v: &View, g: &Give, s: &mut Sheets, w:
     head(ui, kit, g.title, g.text, w);
     let (_, r) = ui.allocate_space(vec2(w, 92.0));
     let id = Id::unique("give");
-    if s.fresh {
+    if s.fresh || ui.memory(|m| m.focused().is_none()) {
         ui.memory_mut(|m| m.request_focus(id));
     }
     let enter = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
@@ -98,13 +98,120 @@ pub fn giving(ui: &mut Ui, kit: &mut Kit, v: &View, g: &Give, s: &mut Sheets, w:
         }
     });
 }
+/// Whether omp's first question is about the rule it writes.
+pub fn rule_asks(v: &View) -> bool {
+    v.told()["rule"].is_object() && v.asks.first().and_then(|a| a["title"].as_str()).is_some_and(|t| t.contains("TTSR rule") || t == "Validation")
+}
+/// A rough complaint, the rule omp makes of it as it is written, and where to keep it.
+pub fn rule(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Sheets, w: f32) {
+    let look = kit.look;
+    let run = v.told()["rule"].clone();
+    let going = run.is_object();
+    let mut send = false;
+    if s.fresh {
+        let text = kit.kept.chosen.take().and_then(|c| c["text"].as_str().map(String::from)).filter(|t| !t.is_empty());
+        send = text.is_some() && !going;
+        s.text = text.or_else(|| run["about"].as_str().map(String::from)).unwrap_or_default();
+    }
+    if going {
+        (s.sent, s.had) = (false, true);
+    } else if std::mem::take(&mut s.had) && !std::mem::take(&mut s.again) {
+        // It is gone once the rule is saved or thrown away.
+        kit.kept.sheet = None;
+        return;
+    }
+    if std::mem::take(&mut *s.over.lock().unwrap()) {
+        s.sent = false;
+    }
+    let g = &GIVE[1];
+    if !going && !s.sent && !send {
+        head(ui, kit, g.title, g.text, w);
+        let (_, r) = ui.allocate_space(vec2(w, 92.0));
+        let id = Id::unique("give");
+        if s.fresh || ui.memory(|m| m.focused().is_none()) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let enter = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        typed(ui, kit, r, id, &mut s.text, g.hint, false, true);
+        ui.add_space(16.0);
+        let (_, r) = ui.allocate_space(vec2(w, 36.0));
+        let can = !s.text.trim().is_empty();
+        let bw = wide(ui.painter(), g.go, mid(14.0)) + 32.0;
+        send = ui.scope(|ui| {
+            if !can {
+                ui.set_opacity(0.5);
+            }
+            (pill(ui, kit, pos2(r.max.x - bw, r.min.y), g.go, true, false).clicked() || enter) && can
+        }).inner;
+    } else {
+        head(ui, kit, g.title, s.text.trim(), w);
+        let lines: Vec<&str> = run["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let end = run["end"].as_str();
+        let (_, r) = ui.allocate_space(vec2(w, 28.0));
+        let t = end.is_none().then(|| kit.beat());
+        art::island(ui.painter(), r.left_center() + vec2(14.0, 0.0), 28.0, "omfg", match end { None => look.accent, Some("error") => look.bad, _ => look.ink3 }, t);
+        cut(ui.painter(), r.left_center() + vec2(40.0, 0.0), lines.first().unwrap_or(&"Starting…"), sans(14.0), look.ink2, w - 40.0);
+        ui.add_space(16.0);
+        // Of a run that is over, the last line only names its end.
+        let draft = lines.get(1..lines.len().saturating_sub(end.is_some() as usize).max(1)).unwrap_or_default().join("\n");
+        if let Some((name, about, rows, body)) = crate::views::rule_of(&draft) {
+            let label = |ui: &mut Ui, t: &str| drop(ui.painter().text(ui.cursor().min + vec2(0.0, 10.0), Align2::LEFT_CENTER, t, sans(14.0), look.ink3));
+            label(ui, "Rule");
+            words(ui, kit, say(&name, mid(14.0), 21.0, look.fg, w - 110.0), 110.0);
+            words(ui, kit, say(&about, sans(14.0), 21.0, look.ink2, w - 110.0), 110.0);
+            for (of, list) in rows {
+                ui.add_space(12.0);
+                label(ui, of);
+                for x in list {
+                    words(ui, kit, say(&x, if of == "Question" { sans(14.0) } else { mono(12.6) }, 21.0, look.fg, w - 110.0), 110.0);
+                }
+            }
+            ui.add_space(12.0);
+            label(ui, "Tells omp");
+            words(ui, kit, say(&body, sans(14.0), 21.0, look.fg, w - 110.0), 110.0);
+        } else if !draft.is_empty() {
+            let g = ui.painter().layout_job(say(&draft, mono(12.25), 19.6, look.ink2, w - 28.0));
+            let (_, r) = ui.allocate_space(vec2(w, g.size().y.min(196.0) + 24.0));
+            ui.painter().rect_filled(r, 12.0, look.wash);
+            // The end is what is new.
+            let r = r.shrink2(vec2(14.0, 12.0));
+            ui.painter().with_clip_rect(r.intersect(ui.clip_rect())).galley(pos2(r.min.x, r.max.y - g.size().y), g, look.ink2);
+        }
+        ui.add_space(20.0);
+        if let Some(a) = v.asks.first().filter(|_| rule_asks(v)) {
+            let r = Rect::from_min_size(ui.cursor().min - vec2(20.0, 0.0), vec2(w + 40.0, 4000.0));
+            // Escape shuts the window and leaves the rule waiting, so only a field to write in takes the keys.
+            ui.scope_builder(UiBuilder::new().max_rect(r), |ui| crate::composer::ask(ui, kit, v, a, w + 40.0, a["method"] == "input"));
+        } else {
+            let (_, r) = ui.allocate_space(vec2(w, 36.0));
+            let first = pill(ui, kit, r.min, if end.is_some() { "Try again" } else { "Stop" }, end.is_some(), false);
+            let done = end.is_some() && pill(ui, kit, pos2(first.rect.max.x + 6.0, r.min.y), "Done", false, false).clicked();
+            if going && (first.clicked() || done) {
+                s.again = !done;
+                quietly(kit.hand, &v.id, "/omfg stop");
+            }
+        }
+    }
+    if send {
+        s.sent = true;
+        let (h, id, line, over) = (kit.hand.clone(), v.id.clone(), format!("/omfg {}", s.text.trim()), s.over.clone());
+        kit.hand.run(async move {
+            let r = h.quietly(&id, &line).await;
+            // omp says at once that it began, or why it cannot.
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            *over.lock().unwrap() = true;
+            h.with(|_| ());
+            r
+        });
+    }
+}
 /// Prompts that omp sends by itself at their time.
 pub fn later(ui: &mut Ui, kit: &mut Kit, v: &View, s: &mut Sheets, w: f32) {
     let look = kit.look;
     head(ui, kit, "Send later", "omp sends it here at that time, as long as this session is open.", w);
     let (_, r) = ui.allocate_space(vec2(w, 92.0));
     let id = Id::unique("give");
-    if s.fresh {
+    if s.fresh || ui.memory(|m| m.focused().is_none()) {
         ui.memory_mut(|m| m.request_focus(id));
         s.at = 1;
     }
@@ -214,11 +321,13 @@ pub fn strips(ui: &mut Ui, kit: &mut Kit, v: &View, mut top: f32, x: f32, w: f32
 fn going(ui: &mut Ui, kit: &mut Kit, v: &View, run: &Value, name: &str, says: &str, w: f32) {
     let look = kit.look;
     let at = ui.max_rect().min;
-    let words_of = |k: &str, by: &str| run[k].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(by);
+    // The rule itself has its own window.
+    let most = if name == "omfg" { 1 } else { usize::MAX };
+    let words_of = |k: &str, by: &str| run[k].as_array().into_iter().flatten().filter_map(Value::as_str).take(most).collect::<Vec<_>>().join(by);
     let over = run["end"].as_str();
     let p = ui.painter();
     let plate = p.add(Shape::Noop);
-    let inner = w - 72.0 - 62.0;
+    let inner = w - 72.0 - if name == "omfg" { 110.0 } else { 62.0 };
     let lines = words_of("lines", "\n");
     let g = (!lines.is_empty()).then(|| p.layout_job(say(&lines, mono(12.25), 19.6, look.ink2, inner)));
     let busy = words_of("busy", ", ");
@@ -251,6 +360,9 @@ fn going(ui: &mut Ui, kit: &mut Kit, v: &View, run: &Value, name: &str, says: &s
     let dw = wide(ui.painter(), does, sans(14.0));
     if link(ui, kit, pos2(r.max.x - 18.0 - dw, at.y + 24.0), does, look.accent_text).clicked() {
         quietly(kit.hand, &v.id, &format!("/{name} stop"));
+    }
+    if name == "omfg" && link(ui, kit, pos2(r.max.x - 32.0 - dw - wide(ui.painter(), "Open", sans(14.0)), at.y + 24.0), "Open", look.accent_text).clicked() {
+        kit.kept.sheet = Some("omfg");
     }
     ui.allocate_space(r.size());
 }

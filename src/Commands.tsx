@@ -2,7 +2,7 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { ACTIONS, OF_APP, PLACES, shortcutText } from './keys'
 import { Markdown } from './Markdown'
-import { GIVE, Giving, Later, talk } from './Beside'
+import { GIVE, Giving, Later, RuleWriter, talk } from './Beside'
 import { chosen, openBox, setChosen, setOverlay, setPanel, setPlace, setSheet } from './panel'
 import { Choice } from './parts'
 import { added } from './addons'
@@ -13,7 +13,7 @@ import { setCwd } from './setup'
 import { goHome, open } from './Sidebar'
 import { act, agentOf, agents, ask, busy, capture, command, deskOf, ensure, fetchAgents, handOver, isDesktop, isHidden, nameOf, prompt, quietly, recentFolders, runCommand, set, setCapture, setEditorText, short, state, toggleVibe, useAgent, vibeOn, view, type View } from './store'
 import { CommandView } from './CommandView'
-import { looksAt, shownFor } from './views'
+import { opens, shownFor } from './views'
 import { byGroup, Dialog, Icon, IconButton, Picker, rank, strip, Switch } from './ui'
 
 /** How the groups of the command menu follow each other. */
@@ -100,7 +100,7 @@ function CommandDialog(p: { v: View; cmd: any }) {
 }
 export const CommandHost = () => (
 	<Show when={chosen() && view()} keyed>
-		{v => (GIVE[chosen().name] ? <Giving v={v} name={chosen().name} /> : chosen().name === 'schedule' ? <Later v={v} /> : shownFor(chosen().name) ? <CommandView v={v} shown={shownFor(chosen().name)!} /> : <CommandDialog v={v} cmd={chosen()} />)}
+		{v => (chosen().name === 'omfg' ? <RuleWriter v={v} text={chosen().text} /> : GIVE[chosen().name] ? <Giving v={v} name={chosen().name} /> : chosen().name === 'schedule' ? <Later v={v} /> : shownFor(chosen().name) ? <CommandView v={v} shown={shownFor(chosen().name)!} /> : <CommandDialog v={v} cmd={chosen()} />)}
 	</Show>
 )
 
@@ -118,9 +118,9 @@ export function openCommand(v: View, c: any) {
 }
 /** Shows the view of a command that was typed only to look at it. False when omp has to get the line. */
 export function openTyped(v: View, line: string) {
-	const name = looksAt(line)
-	if (name) openCommand(v, { name, source: 'builtin' })
-	return !!name
+	const at = opens(line)
+	if (at) openCommand(v, { ...at, source: 'builtin' })
+	return !!at
 }
 
 export function Palette() {

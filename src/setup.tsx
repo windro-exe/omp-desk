@@ -3,11 +3,13 @@ import { createMemo, createSignal, For, Show } from 'solid-js'
 import { added } from './addons'
 import { asText, type Extra } from './Attach'
 import { Logo, logoOf } from './dots'
+import { openTyped } from './Commands'
 import { settle } from './marks'
 import { twins, type Listed } from './Models'
 import { prefs, setPref, type Prefs } from './prefs'
 import { act, agents, ask, command, newSession, prompt, quietly, recentFolders, setEditorText, setView, state, toast, toggleVibe, useAgent, type Image } from './store'
 import { compact, Icon, rank } from './ui'
+import { opens } from './views'
 
 /** The ways of working exclude each other in omp, so one is chosen. `ask` is the headline. */
 export type Mode = { id: string; name: string; say: string; ask: string }
@@ -80,6 +82,7 @@ export function start(carry: () => void) {
 			else if (how === 'precise') await quietly(id, '/precise')
 			// A switch the model does not offer is no reason to hold the message back.
 			for (const s of extra) await s.on(id).catch(e => toast(`${s.name}: ${e.message}`))
+			if (how !== 'goal' && !x.length && !i.length && opens(said)) return void openTyped(state.views[id], said)
 			await prompt(id, [how === 'goal' ? `/goal ${said}` : said, x.map(asText).join(' ')].filter(Boolean).join(how === 'goal' ? ' ' : '\n\n'), i)
 		} catch (e) {
 			// Nothing typed is ever lost to a failed start.

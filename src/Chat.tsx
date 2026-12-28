@@ -1,7 +1,7 @@
 // One conversation: who it is, what was said, what mode it is in, and the box to answer in.
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Asks } from './Asks'
-import { Beside } from './Beside'
+import { askedApart, Beside } from './Beside'
 import { Composer } from './Composer'
 import type { Item } from './convo'
 import { Island, Lettering, type Mood } from './line'
@@ -155,7 +155,7 @@ export function Chat(p: { v: View }) {
 						<button type="button" class="button" onClick={() => setAt(Infinity)}>Back to now</button>
 					</div>
 				</Presence>
-				<Asks v={p.v} />
+				<Show when={!askedApart(p.v)}><Asks v={p.v} /></Show>
 				<Beside v={p.v} />
 				<Show when={wide()}><Drum v={p.v} /></Show>
 				<Modes v={p.v} />

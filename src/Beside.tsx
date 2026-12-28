@@ -1,10 +1,12 @@
 // What omp does beside the conversation: a run that cleans up or writes a rule, prompts for later, a pause, and a talk.
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { Asks } from './Asks'
 import { Island } from './line'
-import { setChosen } from './panel'
+import { chosen, setChosen } from './panel'
 import { Bar, Dots } from './parts'
 import { act, command, deskOf, quietly, rpc, setView, wide, type Run, type View } from './store'
 import { Dialog, Icon, IconButton } from './ui'
+import { ruleOf } from './views'
 import { beat } from './world'
 
 export const clock = (at: number) => new Date(at).toLocaleString([], { ...(Math.abs(Date.now() - at) > 6 * 864e5 ? { day: 'numeric', month: 'short' } : new Date(at).toDateString() !== new Date().toDateString() && { weekday: 'short' }), hour: '2-digit', minute: '2-digit' })
@@ -15,7 +17,7 @@ const span = (ms: number) => (ms >= 36e5 ? `${Math.floor(ms / 36e5)} h ${Math.fl
 type Give = { icon: string; title: string; text: string; hint: string; go: string; empty?: boolean; tests?: boolean }
 export const GIVE: Record<string, Give> = {
 	tan: { icon: 'git-fork', title: 'Send off a side agent', text: 'It knows this conversation, works on its own and reports back. You go on here.', hint: 'What should it do?', go: 'Send it off' },
-	omfg: { icon: 'scale', title: 'Never again', text: 'omp turns what annoys you into a rule. It tries the rule on this conversation and asks before it saves.', hint: 'Stop writing comments that repeat the code', go: 'Write the rule' },
+	omfg: { icon: 'scale', title: 'Write a rule', text: 'Say roughly what omp keeps doing wrong. It writes the full rule, tries it on this conversation and asks you before it saves.', hint: 'Stop writing comments that repeat the code', go: 'Write the rule' },
 	cleanse: { icon: 'brush-cleaning', title: 'Clean up', text: 'Runs the project’s own checkers, then sends agents to fix what they find.', hint: 'Leave empty to pick a checker, or say what to look for', go: 'Start', empty: true, tests: true },
 	'guided-goal': { icon: 'target', title: 'Find the goal together', text: 'omp asks you a few questions, then sets the goal and works until it is met.', hint: 'Roughly, what should be true at the end?', go: 'Start the talk', empty: true },
 	ratchet: { icon: 'gauge', title: 'Improve an AI flow', text: 'omp builds a measure for one of your AI flows, then improves the flow against it without you.', hint: 'Which flow, and what should get better?', go: 'Start', empty: true },
@@ -46,6 +48,80 @@ export function Giving(p: { v: View; name: string }) {
 					<button class="button primary" disabled={!g.empty && !text().trim()}>{g.go}</button>
 				</footer>
 			</form>
+		</Dialog>
+	)
+}
+
+/** What omp asks about the rule it writes. */
+const ruleAsks = (v: View) => !!deskOf(v).rule && /TTSR rule|^Validation$/.test(v.asks[0]?.title ?? '')
+/** The question stands in the open window, not a second time above the message box. */
+export const askedApart = (v: View) => chosen()?.name === 'omfg' && ruleAsks(v)
+/** A rough complaint, the rule omp makes of it as it is written, and where to keep it. */
+export function RuleWriter(p: { v: View; text?: string }) {
+	const { v } = p
+	const g = GIVE.omfg
+	const run = createMemo(() => deskOf(v).rule)
+	const [text, setText] = createSignal(p.text ?? run()?.about ?? '')
+	const [sent, setSent] = createSignal(false)
+	let again = false
+	const send = () => {
+		if (!text().trim() || sent()) return
+		setSent(true)
+		// omp says at once that it began, or why it cannot.
+		act(quietly(v.id, `/omfg ${text().trim()}`).finally(() => setTimeout(() => setSent(false), 1500)))
+	}
+	const stop = (back: boolean) => ((again = back), act(quietly(v.id, '/omfg stop')))
+	onMount(() => p.text && !run() && send())
+	// It is gone once the rule is saved or thrown away.
+	createEffect(on(run, (r, was) => {
+		if (!was || r) return
+		setSent(false)
+		if (!again) setChosen()
+		again = false
+	}))
+	const draft = () => run()?.lines.slice(1, run()!.end ? -1 : undefined).join('\n') ?? ''
+	const rule = createMemo(() => ruleOf(draft()))
+	let box: HTMLPreElement | undefined
+	createEffect(() => (draft(), box && (box.scrollTop = box.scrollHeight)))
+	return (
+		<Dialog label={g.title} onClose={() => setChosen()} class="command rule">
+			<header>
+				<Icon name={g.icon} />
+				<h2>{g.title}</h2>
+				<p>{run() || sent() ? text() || run()?.about : g.text}</p>
+				<IconButton icon="x" label="Close" onClick={() => setChosen()} />
+			</header>
+			<Show when={run() || sent()} fallback={
+				<form onSubmit={e => (e.preventDefault(), send())}>
+					<textarea rows="3" autofocus aria-label={g.hint} placeholder={g.hint} value={text()} onInput={e => setText(e.currentTarget.value)} onKeyDown={e => e.key === 'Enter' && !e.shiftKey && wide() && (e.preventDefault(), send())} />
+					<footer><button class="button primary" disabled={!text().trim()}>{g.go}</button></footer>
+				</form>
+			}>
+				<div class="rule-now" role="status">
+					<Island seed="omfg" size={28} mood={!run()?.end ? 'busy' : run()!.end === 'error' ? 'failed' : 'idle'} />
+					<span>{run()?.lines[0] ?? 'Starting…'}</span>
+				</div>
+				<Show when={rule()} fallback={<Show when={draft()}><pre ref={box}>{draft()}</pre></Show>}>
+					{r => (
+						<dl>
+							<div><dt>Rule</dt><dd><b>{r().name}</b><p>{r().about}</p></dd></div>
+							<For each={r().rows}>{([name, list]) => <div><dt>{name}</dt><dd><For each={list}>{x => name === 'Question' ? <p>{x}</p> : <code>{x}</code>}</For></dd></div>}</For>
+							<div><dt>Tells omp</dt><dd class="body">{r().body}</dd></div>
+						</dl>
+					)}
+				</Show>
+				<Show when={ruleAsks(v)} fallback={
+					<footer class="row-buttons">
+						<Show when={run()?.end} fallback={<button type="button" class="button" disabled={!run()} onClick={() => stop(true)}>Stop</button>}>
+							<button type="button" class="button primary" onClick={() => stop(true)}>Try again</button>
+							<button type="button" class="button" onClick={() => stop(false)}>Done</button>
+						</Show>
+					</footer>
+				}>
+					{/* Escape shuts the window and leaves the rule waiting, instead of throwing it away. */}
+					<div ref={el => el.addEventListener('keydown', e => e.key === 'Escape' && e.stopPropagation())}><Asks v={v} /></div>
+				</Show>
+			</Show>
 		</Dialog>
 	)
 }
@@ -90,10 +166,11 @@ function Going(p: { v: View; name: 'cleanse' | 'omfg'; run: Run }) {
 			<Island seed={p.name} size={44} mood={!over() ? 'busy' : p.run.end === 'success' ? 'done' : p.run.end === 'error' ? 'failed' : 'idle'} />
 			<div>
 				<header><b>{p.name === 'cleanse' ? 'Cleaning up' : 'Writing a rule'}</b><span title={p.run.about}>{p.run.about}</span></header>
-				<Show when={p.run.lines.length}><pre>{p.run.lines.join('\n')}</pre></Show>
+				<Show when={p.run.lines.length}><pre>{(p.name === 'omfg' ? p.run.lines.slice(0, 1) : p.run.lines).join('\n')}</pre></Show>
 				<Show when={p.run.busy.length}><small role="status">{p.run.busy.join(', ')}</small></Show>
 				<Show when={!over() && p.run.part !== undefined}><Dots at={p.run.part!} /></Show>
 			</div>
+			<Show when={p.name === 'omfg'}><button type="button" class="link" onClick={() => setChosen({ name: 'omfg' })}>Open</button></Show>
 			<button type="button" class="link" onClick={() => act(quietly(p.v.id, `/${p.name} stop`))}>{over() ? 'Done' : 'Stop'}</button>
 		</section>
 	)

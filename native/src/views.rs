@@ -122,7 +122,28 @@ fn versions(text: &str) -> Vec<(String, &str)> {
 }
 
 /// Commands whose own screen says more than their print.
-const SCREENS: [&str; 17] = ["model", "switch", "effort", "context", "usage", "compact", "goal", "loop", "todo", "plugins", "marketplace", "plan", "fast", "slow", "advisor", "add-dir", "remove-dir"];
+const SCREENS: [&str; 20] = ["model", "switch", "effort", "context", "usage", "compact", "goal", "loop", "todo", "plugins", "marketplace", "plan", "fast", "slow", "advisor", "add-dir", "remove-dir", "omfg", "tan", "schedule"];
+/// The view a typed line opens, and what it already says there: a complaint goes to where its rule is written.
+pub fn opens(line: &str) -> Option<(&str, &str)> {
+    let said = line.trim().strip_prefix("/omfg").filter(|t| t.starts_with(char::is_whitespace)).map(str::trim).filter(|t| *t != "stop");
+    said.map(|t| ("omfg", t)).or_else(|| looks_at(line).map(|n| (n, "")))
+}
+/// A rule as omp writes its file: its name, what it is about, its rows and its text. Nothing while it is still on the way.
+#[allow(clippy::type_complexity)]
+pub fn rule_of(text: &str) -> Option<(String, String, Vec<(&'static str, Vec<String>)>, String)> {
+    let (top, body) = text.trim().strip_prefix("---\n")?.split_once("\n---")?;
+    let get = |key: &str| -> Vec<String> {
+        let Some(v) = top.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':')).map(str::trim) else { return vec![] };
+        match serde_json::from_str(v) {
+            Ok(Value::Array(l)) => l.iter().map(|x| x.as_str().map_or(x.to_string(), String::from)).collect(),
+            Ok(Value::String(s)) => vec![s],
+            _ => vec![v.into()],
+        }
+    };
+    let one = |key: &str| get(key).into_iter().next().unwrap_or_default();
+    let rows = [("Pattern", [get("condition"), get("astCondition")].concat()), ("Question", get("question")), ("Watches", get("scope"))];
+    Some((one("name"), one("description"), rows.into_iter().filter(|r| !r.1.is_empty()).collect(), body.trim().into()))
+}
 /// The command that a typed line only wants to look at; with anything to do in it, omp gets the line.
 pub fn looks_at(line: &str) -> Option<&str> {
     let mut parts = line.trim().strip_prefix('/').filter(|l| !l.contains('\n'))?.split_whitespace();
@@ -545,6 +566,17 @@ mod tests {
         assert_eq!(line("mcp", &[("name", "x"), ("at", "npx -y srv"), ("scope", "project")]).unwrap(), "/mcp add x --scope project -- npx -y srv");
         assert_eq!(line("mcp", &[("name", "x"), ("at", " ")]), None);
         assert_eq!(line("ssh", &[("name", "b"), ("host", "h"), ("key", "C:\\my keys\\id")]).unwrap(), "/ssh add b --host h --key \"C:\\my keys\\id\" --scope user");
+    }
+    #[test]
+    fn a_complaint_goes_to_where_its_rule_is_written() {
+        assert_eq!((opens("/omfg"), opens("/omfg stop saying\nsorry ")), (Some(("omfg", "")), Some(("omfg", "stop saying\nsorry"))));
+        for l in ["/omfg stop", "/omfgs x", "omfg x"] {
+            assert_eq!(opens(l), None, "{l}");
+        }
+        let (name, about, rows, body) = rule_of("---\nname: no-any\ndescription: \"Never use \\\"any\\\"\"\ncondition: [\": any\", \"\\\\bas any\"]\nscope: \"text\"\n---\n\nUse `unknown`.").unwrap();
+        assert_eq!((&*name, &*about, &*body), ("no-any", "Never use \"any\"", "Use `unknown`."));
+        assert_eq!(rows, [("Pattern", vec![": any".to_string(), "\\bas any".into()]), ("Watches", vec!["text".into()])]);
+        assert_eq!(rule_of("{ \"name\": \"no-a"), None);
     }
     #[test]
     fn only_a_line_that_looks_opens_a_view() {

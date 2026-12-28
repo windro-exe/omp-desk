@@ -1436,6 +1436,20 @@ dialog.picker { margin-top: 11vh; }
 .chips button:hover { background: var(--wash); color: var(--fg); }
 .chips [aria-checked=true] { background: var(--glow); color: var(--accent-text); }
 .command .note { padding: 0; }
+/* a rule while omp writes it */
+.rule .dialog-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.rule header p { overflow-wrap: anywhere; }
+.rule-now { display: flex; align-items: center; gap: 12px; color: var(--ink2); }
+.rule pre { max-height: 14em; overflow: auto; padding: 12px 14px; border-radius: 12px; background: var(--wash); font: 430 .875rem/1.6 var(--mono); color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rule dl { display: grid; gap: 12px; }
+.rule dl > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 4px 12px; }
+.rule dt { color: var(--ink3); }
+.rule dd { display: flex; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+.rule dd :is(p, b) { flex-basis: 100%; }
+.rule dd code { padding: 1px 8px; border-radius: 6px; background: var(--wash); }
+.rule dd p { color: var(--ink2); }
+.rule dd.body { display: block; max-height: 16em; overflow: auto; white-space: pre-wrap; user-select: text; }
+.rule .asking { padding: 16px 0 0; border-radius: 0; background: none; max-height: none; border-top: 1px solid var(--hair); }
 /* what a command lists, with its actions */
 .cv section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .cv section:not(:has(*)) { display: none; }
@@ -1687,7 +1701,7 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 	.folder-panes { grid-template-columns: minmax(0, 1fr); }
 	.tree-list.scroll { height: auto; max-height: 34vh; }
 	.toasts { inset: calc(58px + env(safe-area-inset-top)) 14px auto; }
-	.adds > div { grid-template-columns: 1fr; gap: 4px; }
+	:is(.adds, .rule dl) > div { grid-template-columns: 1fr; gap: 4px; }
 	.shop-head h2 { flex: 1; }
 	.shop-head small { order: 1; flex-basis: 100%; }
 	.plugins .mode-row { flex-wrap: wrap; gap: 8px 14px; }

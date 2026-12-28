@@ -136,6 +136,8 @@ export function Plugins() {
 			if (args[0] !== 'marketplace') later = await renew().catch(() => '')
 			return true
 		}))
+		// Its window goes before the plugin leaves the list, or the shop is asked for something that is not there.
+		if (ok && args[0] === 'uninstall') setOpen('')
 		await refetch()
 		setBusy('')
 		if (!ok) return
@@ -377,7 +379,7 @@ export function Plugins() {
 										<button type="button" class="button" onClick={() => reveal(p().path)}>Open in {state.explorer}</button>
 									</Show>
 									<button type="button" class="button" disabled={!!busy()} onClick={() => run(p().id, ['upgrade', p().id], `${p().name} is up to date`)}>Update</button>
-									<button type="button" class="button danger" classList={{ primary: removing() === p().id }} disabled={!!busy()} onClick={() => (removing() === p().id ? run(p().id, ['uninstall', p().id, ...(p().scope ? ['--scope', p().scope!] : [])], 'Removed').then(ok => ok && setOpen('')) : setRemoving(p().id))}>
+									<button type="button" class="button danger" classList={{ primary: removing() === p().id }} disabled={!!busy()} onClick={() => (removing() === p().id ? run(p().id, ['uninstall', p().id, ...(p().scope ? ['--scope', p().scope!] : [])], 'Removed') : setRemoving(p().id))}>
 										{removing() === p().id ? 'Yes, remove it' : 'Remove'}
 									</button>
 								</footer>

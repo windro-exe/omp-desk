@@ -74,7 +74,31 @@ export const answer = (v: Shown, text: string) => {
 export const versions = (text: string) => text.split(/^## /m).slice(1).map(t => ({ name: t.slice(0, t.indexOf('\n') < 0 ? undefined : t.indexOf('\n')).replace(/[[\]]/g, '').trim(), text: t.includes('\n') ? t.slice(t.indexOf('\n') + 1).trim() : '' }))
 
 /** Commands whose own screen says more than their print. */
-const SCREENS = ['model', 'switch', 'effort', 'context', 'usage', 'compact', 'goal', 'loop', 'todo', 'plugins', 'marketplace', 'plan', 'fast', 'slow', 'advisor', 'add-dir', 'remove-dir']
+const SCREENS = ['model', 'switch', 'effort', 'context', 'usage', 'compact', 'goal', 'loop', 'todo', 'plugins', 'marketplace', 'plan', 'fast', 'slow', 'advisor', 'add-dir', 'remove-dir', 'omfg', 'tan', 'schedule']
+/** The view a typed line opens, and what it already says there: a complaint goes to where its rule is written. */
+export function opens(line: string): { name: string; text?: string } | undefined {
+	const text = /^\/omfg\s+(?!stop$)([\s\S]+)$/.exec(line.trim())?.[1]
+	const name = text ? 'omfg' : looksAt(line)
+	return name ? { name, text } : undefined
+}
+export type Rule = { name: string; about: string; rows: [string, string[]][]; body: string }
+/** A rule as omp writes its file; nothing while it is still on the way. */
+export function ruleOf(text: string): Rule | undefined {
+	const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text.trim())
+	if (!m) return
+	const f: Record<string, string[]> = {}
+	for (const l of m[1].split('\n')) {
+		const [, k, v] = /^(\w+):\s*(.*)$/.exec(l) ?? []
+		if (!k) continue
+		try {
+			f[k] = [JSON.parse(v)].flat().map(String)
+		} catch {
+			f[k] = [v]
+		}
+	}
+	const rows = ([['Pattern', [...(f.condition ?? []), ...(f.astCondition ?? [])]], ['Question', f.question ?? []], ['Watches', f.scope ?? []]] as [string, string[]][]).filter(r => r[1].length)
+	return { name: f.name?.[0] ?? '', about: f.description?.[0] ?? '', rows, body: m[2].trim() }
+}
 /** The command that a typed line only wants to look at; with anything to do in it, omp gets the line. */
 export function looksAt(line: string) {
 	const m = /^\/([\w-]+)(?:\s+(\S+))?\s*$/.exec(line)

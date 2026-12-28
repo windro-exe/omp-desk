@@ -35,7 +35,11 @@ pub struct Sheets {
     /// The code to get the app with is shown.
     get: bool,
     found: Arc<Mutex<Option<&'static str>>>,
-    over: Arc<Mutex<bool>>,
+    pub over: Arc<Mutex<bool>>,
+    /// A rule was asked for, is there, and is to be asked for anew.
+    pub sent: bool,
+    pub had: bool,
+    pub again: bool,
     shown: crate::views::State,
     /// Every setting, to be found from the command menu.
     known: Vec<Arc<settings::Entry>>,
@@ -80,6 +84,7 @@ fn open_command(h: &Hand, d: &mut Desk, k: &mut Kept, id: &str, c: &Value) {
         "plugins" | "marketplace" => k.act = Some("plugins"),
         "pause" | "plan-review" => quietly(h, id, &format!("/{name}")),
         "schedule" => k.sheet = Some("schedule"),
+        "omfg" => (k.chosen, k.sheet) = (Some(c.clone()), Some("omfg")),
         _ if beside::GIVE.iter().any(|g| g.name == name) => k.sheet = beside::GIVE.iter().find(|g| g.name == name).map(|g| g.name),
         _ if s(c, "source") != "builtin" => d.editor = Some((id.into(), format!("/{name} "), crate::desk::Join::Before)),
         _ => {
@@ -91,8 +96,8 @@ fn open_command(h: &Hand, d: &mut Desk, k: &mut Kept, id: &str, c: &Value) {
 
 /// Shows the view of a command that was typed only to look at it. False when omp has to get the line.
 pub fn open_typed(kit: &mut Kit, id: &str, line: &str) -> bool {
-    let Some(name) = crate::views::looks_at(line) else { return false };
-    let (c, id) = (json!({ "name": name, "source": "builtin" }), id.to_string());
+    let Some((name, text)) = crate::views::opens(line) else { return false };
+    let (c, id) = (json!({ "name": name, "source": "builtin", "text": text }), id.to_string());
     kit.later(move |h, d, k| open_command(h, d, k, &id, &c));
     true
 }
@@ -228,6 +233,7 @@ impl Sheets {
                 Some(c) => sheet(ui, kit, now, 600.0, |ui, kit, w| self.command(ui, kit, d, v, &c, w)) || std::mem::take(&mut *self.over.lock().unwrap()),
                 None => true,
             },
+            ("omfg", Some(v)) => sheet(ui, kit, now, 600.0, |ui, kit, w| beside::rule(ui, kit, v, self, w)),
             (name, Some(v)) => match beside::GIVE.iter().find(|g| g.name == name) {
                 Some(g) => sheet(ui, kit, now, 600.0, |ui, kit, w| beside::giving(ui, kit, v, g, self, w)),
                 None => true,

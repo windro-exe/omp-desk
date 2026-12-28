@@ -202,6 +202,8 @@ pub struct Desk {
     pub capture: Option<Capture>,
     /// Text for the composer. It replaces what is there unless told which side of it to join.
     pub editor: Option<(String, String, Join)>,
+    /// A line from the start screen that opens a view in its new session.
+    pub typed: Option<(String, String)>,
     /// The pictures that belong to that text.
     pub returned: Vec<Image>,
     /// What was dictated so far, for the composer that asked.

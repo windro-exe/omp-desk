@@ -486,6 +486,10 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
             Ok(())
         });
     }
+    if let Some((id, line)) = d.typed.as_ref().filter(|t| t.0 == v.id) {
+        crate::pages::open_typed(kit, id, line);
+        kit.later(|_, d, _| d.typed = None);
+    }
     if send.is_some() && v.images.is_empty() && v.extras.is_empty() && crate::pages::open_typed(kit, &v.id, text.trim()) {
         text.clear();
         s.hints.clear();
@@ -610,7 +614,8 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
             });
         }
     }
-    if let Some(a) = v.asks.first() {
+    // What omp asks about a rule stands in the rule's own window while that is open.
+    if let Some(a) = v.asks.first().filter(|_| !(kit.kept.sheet == Some("omfg") && crate::beside::rule_asks(v))) {
         top -= 8.0;
         let key = format!("ask {}", a["id"]);
         // A long question scrolls under the head of the chat instead of growing past it.
