@@ -2,6 +2,14 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.8 (28 December 2026)
+
+- /omfg opens a window: say roughly what omp keeps doing wrong, watch it write the full rule, and save or change it right there. In the menu it is now called "Write a rule".
+- "/omfg stop greeting me" starts at once, also from the start screen.
+- Close the window whenever you like: the rule waits in a strip above the message box, with Open to go back.
+- /tan and /schedule on their own open their windows too.
+- On the phone, a plugin's window no longer flashes after you remove the plugin.
+
 ## 0.7.7 (28 December 2026)
 
 - A plugin store: Browse has the plugins of your marketplaces, those on npm made for omp or for Pi, and more marketplaces from GitHub, all with one search.
