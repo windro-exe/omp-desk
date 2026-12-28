@@ -2,6 +2,13 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.9 (28 December 2026)
+
+- What a worker reports in vibe mode reads as text again. Long reports no longer show the raw message with every tool call.
+- Beside the worker's name you see how long it took and in how many steps. A worker that failed says why.
+- A long report shows its start, with Show all for the rest.
+- A block of code that holds other blocks stays in one piece, in every reply.
+
 ## 0.7.8 (28 December 2026)
 
 - /omfg opens a window: say roughly what omp keeps doing wrong, watch it write the full rule, and save or change it right there. In the menu it is now called "Write a rule".
