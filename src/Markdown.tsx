@@ -2,6 +2,7 @@ import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import { marked, type Token } from 'marked'
 import { createMemo, Index } from 'solid-js'
+import { nested } from './convo'
 import { command, spotIn, webIn } from './spot'
 import { act, ask, isDesktop } from './store'
 import { copyText } from './ui'
@@ -79,7 +80,7 @@ export function asks(text: string) {
 
 /** Splits into top-level blocks so a streaming reply only redraws the block being written. */
 export function Markdown(p: { text: string; class?: string }) {
-	const blocks = createMemo(() => marked.lexer(p.text).filter((t: Token) => t.type !== 'space').map((t: Token) => t.raw))
+	const blocks = createMemo(() => marked.lexer(nested(p.text)).filter((t: Token) => t.type !== 'space').map((t: Token) => t.raw))
 	return (
 		<div class={`md ${p.class ?? ''}`} onClick={followLink}>
 			<Index each={blocks()}>{raw => <div class="md-block" innerHTML={render(raw())} />}</Index>

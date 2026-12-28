@@ -3,7 +3,7 @@ use crate::{read::re, theme::Look};
 use eframe::egui::{Color32, FontFamily, FontId, Stroke, text::{LayoutJob, TextFormat}};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use regex_lite::Regex;
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Run {
@@ -63,6 +63,79 @@ fn linked(runs: Vec<Run>) -> Vec<Run> {
     out
 }
 
+/// A line that begins or ends a block of code: how many marks, and its language.
+fn fence(line: &str) -> Option<(usize, &str)> {
+    let l = line.trim_start_matches(' ');
+    let long = l.len() - l.trim_start_matches('`').len();
+    (line.len() - l.len() < 4 && long > 2 && !l[long..].contains('`')).then(|| (long, l[long..].trim()))
+}
+/// A block of code that holds other blocks ends at the first inner end by the rules, and all after it turns inside out. A longer fence keeps it whole.
+pub fn nested(text: &str) -> Cow<'_, str> {
+    let marks: Vec<(usize, usize, &str)> = text.split('\n').enumerate().filter_map(|(at, l)| fence(l).map(|(long, lang)| (at, long, lang))).collect();
+    let mut open = 0;
+    for (_, long, lang) in &marks {
+        if open == 0 {
+            open = *long;
+        } else if lang.is_empty() && *long >= open {
+            open = 0;
+        }
+    }
+    // By the rules it all closes, so nothing is wrong.
+    if open == 0 {
+        return text.into();
+    }
+    let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
+    let mut i = 0;
+    while i < marks.len() {
+        let (_, long, lang) = marks[i];
+        let holds = long == 3 && ["", "txt", "text", "md", "markdown"].contains(&lang.to_lowercase().as_str());
+        let mut deep = 0;
+        let end = marks[i..].iter().position(|m| {
+            deep += if m.0 == marks[i].0 || !m.2.is_empty() { 1 } else { -1 };
+            deep == 0
+        });
+        if let Some(n) = end.filter(|n| holds && *n > 1) {
+            let most = marks[i..i + n].iter().map(|m| m.1).max().unwrap_or(3) + 1;
+            for m in [marks[i], marks[i + n]] {
+                lines[m.0] = lines[m.0].replacen(&"`".repeat(m.1), &"`".repeat(most), 1);
+            }
+            i += n;
+        } else {
+            i += 1;
+            while i < marks.len() && !(marks[i].2.is_empty() && marks[i].1 >= long) {
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    lines.join("\n").into()
+}
+/// The start of a long report, up to a paragraph and never into a block of code.
+pub fn brief(text: &str) -> String {
+    let whole = nested(text);
+    if whole.chars().count() <= 900 {
+        return whole.into_owned();
+    }
+    let (mut out, mut open) = (String::new(), 0);
+    for part in whole.split("\n\n") {
+        if open == 0 && out.chars().count() > 200 && out.chars().count() + part.chars().count() > 700 {
+            break;
+        }
+        if !out.is_empty() {
+            out += "\n\n";
+        }
+        out += part;
+        for (long, lang) in part.split('\n').filter_map(fence) {
+            open = if open == 0 { long } else if lang.is_empty() && long >= open { 0 } else { open };
+        }
+    }
+    // A heading with nothing under it says nothing.
+    match out.trim().rsplit_once("\n\n") {
+        Some((most, last)) if !last.contains('\n') && (last.starts_with('#') || last.len() > 4 && last.starts_with("**") && last.ends_with("**")) => most.into(),
+        _ => out.trim().into(),
+    }
+}
+
 pub fn parts(text: &str) -> Vec<Part> {
     let mut out: Vec<Part> = vec![];
     let mut lists: Vec<Option<u64>> = vec![];
@@ -84,6 +157,7 @@ pub fn parts(text: &str) -> Vec<Part> {
             }
         };
     }
+    let text = &*nested(text);
     for e in Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS) {
         let mut say = |t: &str, code: bool| {
             let run = Run { text: t.into(), code, ..now.clone() };
@@ -307,6 +381,18 @@ mod tests {
             Kind::Code(l, b) => format!("{l}:{b}"),
             Kind::Rule => "-".into(),
         }
+    }
+    #[test]
+    fn a_block_of_code_that_holds_others_stays_one() {
+        assert_eq!(nested("a\n```\nx\n```diff\n+ y\n```\nz\n```\nb"), "a\n````\nx\n```diff\n+ y\n```\nz\n````\nb");
+        for t in ["```js\na\n```\n\n```\nb\n```", "```\nstill being written", "```sh\na\n```js\nb"] {
+            assert_eq!(nested(t), t);
+        }
+        let code = format!("```\n{}```", "x\n\n".repeat(300));
+        assert_eq!(brief(&format!("Look:\n\n{code}\n\n{}", "end ".repeat(50))), format!("Look:\n\n{code}"));
+        assert_eq!(brief(&format!("{}\n\n{}\n\nc{}", "a".repeat(300), "b".repeat(500), "d".repeat(200))), "a".repeat(300));
+        assert_eq!(brief(&format!("{}\n\n**Next**\n\n{}", "a".repeat(300), "b".repeat(700))), "a".repeat(300));
+        assert_eq!(brief("short"), "short");
     }
     #[test]
     fn results_and_questions() {

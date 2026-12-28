@@ -32,6 +32,10 @@ pub struct Report {
     pub who: String,
     pub ok: bool,
     pub text: String,
+    /// How long it took and in how many steps.
+    pub note: String,
+    /// omp passed on only its start.
+    pub cut: bool,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Advice {
@@ -135,8 +139,18 @@ fn reports(text: &str) -> Vec<Report> {
     static TURN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)<vibe-turn session="([^"]+)"([^>]*)>(.*?)</vibe-turn>"#).unwrap());
     let one = |c: regex_lite::Captures| {
         let body = &c[3];
-        let said = body.split_once("<response>").and_then(|(_, r)| r.rsplit_once("</response>")).map_or(body, |r| r.0);
-        Report { who: c[1].into(), ok: c[2].contains("status=\"completed\""), text: said.trim().into() }
+        let between = |from: &str, to: &str| body.split_once(from).and_then(|(_, r)| r.rsplit_once(to)).map(|r| r.0);
+        let (how, said) = between("<response", "</response>").and_then(|r| r.split_once('>')).unwrap_or(("", body));
+        let said = said.trim();
+        let text = match between("<error>", "</error>").map(str::trim) {
+            Some(e) if said == "(no output)" || said.is_empty() => e.into(),
+            Some(e) => format!("{said}\n\n{e}"),
+            None => said.into(),
+        };
+        let attr = |of: &str, name: &str| of.split_once(&format!("{name}=\"")).and_then(|(_, r)| r.split_once('"')).map(|r| r.0.to_string());
+        let steps = attr(body, "tool-calls").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0).map(|n| format!("{n} step{}", if n > 1 { "s" } else { "" }));
+        let note = [attr(&c[2], "duration"), steps].into_iter().flatten().collect::<Vec<_>>().join(", ");
+        Report { who: c[1].into(), ok: c[2].contains("status=\"completed\""), text, note, cut: how.contains("truncated=\"true\"") }
     };
     TURN.captures_iter(text).map(one).collect()
 }
@@ -466,6 +480,14 @@ mod tests {
         assert_eq!(as_printed("## New\n\n- one\\two"), "## New\n\n- one\\two");
     }
 
+    #[test]
+    fn a_report_is_read_without_what_is_only_for_omp() {
+        let of = |more: &str, body: &str| reports(&format!("<vibe-turn session=\"a\" {more}><activity tool-calls=\"17\" requests=\"2\">\n- read(x)\n</activity>\n{body}\n</vibe-turn>")).remove(0);
+        let one = of("status=\"completed\" duration=\"2m10s\"", "<response truncated=\"true\" full-output=\"agent://a\">\nDone.\n</response>");
+        assert_eq!(one, Report { who: "a".into(), ok: true, text: "Done.".into(), note: "2m10s, 17 steps".into(), cut: true });
+        let one = of("status=\"failed\"", "<response>\n(no output)\n</response>\n<error>Refused</error>");
+        assert_eq!(one, Report { who: "a".into(), ok: false, text: "Refused".into(), note: "17 steps".into(), cut: false });
+    }
     #[test]
     fn saved_entries_become_items() {
         let c = Convo::from_entries(&json!([

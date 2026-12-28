@@ -7,12 +7,13 @@ export type Block =
 	| { t: 'image'; data: string; mime: string }
 	| { t: 'tool'; id: string; name: string; args: any; raw?: string }
 
+export type Report = { who: string; ok: boolean; text: string; note: string; cut: boolean }
 export type Item =
 	| { k: 'user'; key: string; blocks: Block[]; at: number; entry?: string }
 	| { k: 'assistant'; key: string; blocks: Block[]; at: number; entry?: string; live?: boolean; model?: string; provider?: string; usage?: any; error?: string; ms?: number }
 	| { k: 'note'; key: string; level: 'info' | 'warning' | 'error' | 'quiet'; text: string; title?: string; entry?: string }
 	| { k: 'fold'; key: string; title: string; text: string; entry?: string }
-	| { k: 'reports'; key: string; list: { who: string; ok: boolean; text: string }[]; entry?: string }
+	| { k: 'reports'; key: string; list: Report[]; entry?: string }
 	| { k: 'advice'; key: string; notes: { note: string; severity?: string; advisor?: string }[]; entry?: string }
 	| { k: 'shell'; key: string; command: string; output: string; code?: number; entry?: string }
 
@@ -68,11 +69,61 @@ function message(m: any, fallback: string, tools: Convo['tools'], entry?: string
 			if (m.customType === 'advisor' && m.details?.notes?.length) return { k: 'advice', key, entry, notes: m.details.notes }
 			if (m.customType === 'async-result') {
 				// What a worker brings back in vibe mode; the rest of the message is for omp.
-				const list = [...plain(m.content).matchAll(/<vibe-turn session="([^"]+)"([^>]*)>([\s\S]*?)<\/vibe-turn>/g)].map(([, who, more, body]) => ({ who, ok: /status="completed"/.test(more), text: (body.match(/<response>\n?([\s\S]*)<\/response>/)?.[1] ?? body).trim() }))
+				const list = [...plain(m.content).matchAll(/<vibe-turn session="([^"]+)"([^>]*)>([\s\S]*?)<\/vibe-turn>/g)].map(([, who, more, body]) => report(who, more, body))
 				if (list.length) return { k: 'reports', key, entry, list }
 			}
 			return { k: 'fold', key, entry, title: label(m.customType ?? 'Message'), text: plain(m.content) }
 	}
+}
+
+function report(who: string, more: string, body: string): Report {
+	const [, how = '', said = body] = /<response([^>]*)>([\s\S]*)<\/response>/.exec(body) ?? []
+	const error = /<error>([\s\S]*)<\/error>/.exec(body)?.[1]
+	const steps = +(/tool-calls="(\d+)"/.exec(body)?.[1] ?? 0)
+	const note = [/duration="([^"]+)"/.exec(more)?.[1], steps && `${steps} step${steps > 1 ? 's' : ''}`].filter(Boolean).join(', ')
+	const text = said.trim()
+	return { who, ok: /status="completed"/.test(more), note, cut: /truncated="true"/.test(how), text: error ? [text === '(no output)' ? '' : text, error.trim()].filter(Boolean).join('\n\n') : text }
+}
+
+const FENCE = /^ {0,3}(`{3,})([^`]*)$/
+/** A block of code that holds other blocks ends at the first inner end by the rules, and all after it turns inside out. A longer fence keeps it whole. */
+export function nested(text: string) {
+	const lines = text.split('\n')
+	const marks = lines.flatMap((l, at) => { const m = FENCE.exec(l); return m ? [{ at, long: m[1].length, lang: m[2].trim() }] : [] })
+	let open = 0
+	for (const m of marks) if (!open) open = m.long
+	else if (!m.lang && m.long >= open) open = 0
+	// By the rules it all closes, so nothing is wrong.
+	if (!open) return text
+	for (let i = 0; i < marks.length; i++) {
+		const holds = marks[i].long === 3 && /^(|te?xt|md|markdown)$/i.test(marks[i].lang)
+		let [deep, end] = [1, i]
+		while (holds && deep && ++end < marks.length) deep += marks[end].lang ? 1 : -1
+		if (holds && !deep && end > i + 1) {
+			for (const m of [marks[i], marks[end]]) lines[m.at] = lines[m.at].replace(/`+/, '`'.repeat(Math.max(...marks.slice(i, end).map(x => x.long)) + 1))
+			i = end
+		} else {
+			const from = i
+			while (++i < marks.length && (marks[i].lang || marks[i].long < marks[from].long));
+		}
+	}
+	return lines.join('\n')
+}
+/** The start of a long report, up to a paragraph and never into a block of code. */
+export function brief(text: string) {
+	const whole = nested(text)
+	if (whole.length <= 900) return whole
+	let [out, fence] = ['', 0]
+	for (const part of whole.split(/(?<=\n)\n+/)) {
+		if (!fence && out.length > 200 && out.length + part.length > 700) break
+		out += (out && '\n') + part
+		for (const l of part.split('\n')) {
+			const m = FENCE.exec(l)
+			if (m) fence = !fence ? m[1].length : !m[2].trim() && m[1].length >= fence ? 0 : fence
+		}
+	}
+	// A heading with nothing under it says nothing.
+	return out.trim().replace(/\n\n(#{1,6} .*|\*\*.*\*\*)$/, '')
 }
 
 const label = (type: string) => {

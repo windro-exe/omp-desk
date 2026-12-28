@@ -1079,14 +1079,35 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
                                 card::command(ui, kit, card::Command { id: &item.key, line: command, text: output.clone(), going: false, stopped: false, behind: false, failed: code.is_some_and(|c| c != 0), code: *code, ms: 0.0, mine: true, open }, w, place);
                             }
                             Kind::Reports(list) => {
-                                for r in list {
+                                for (n, r) in list.iter().enumerate() {
                                     ui.add_space(12.0);
                                     let at = ui.cursor().min;
                                     art::island(ui.painter(), at + vec2(14.0, 14.0), 28.0, &r.who, if r.ok { look.ink2 } else { look.bad }, None);
                                     let (_, row) = ui.allocate_space(vec2(w, 28.0));
                                     let end = ui.painter().text(pos2(row.min.x + 40.0, row.center().y), Align2::LEFT_CENTER, &r.who, mid(14.0), look.fg).max.x;
-                                    ui.painter().text(pos2(end + 8.0, row.center().y), Align2::LEFT_CENTER, if r.ok { "reports back" } else { "did not finish" }, sans(12.25), look.ink3);
-                                    reply(ui, kit, &r.text, 40.0, (w - 40.0).min(560.0), card::note_ink(look), place);
+                                    ui.painter().text(pos2(end + 8.0, row.center().y), Align2::LEFT_CENTER, format!("{}{}{}", if r.ok { "reports back" } else { "did not finish" }, if r.note.is_empty() { "" } else { " · " }, r.note), sans(12.25), look.ink3);
+                                    // The start of it, and the rest when you ask.
+                                    let id = format!("report {} {n}", item.key);
+                                    let (all, short) = (kit.is_open(&id, false), crate::md::brief(&r.text));
+                                    let more = short.len() < crate::md::nested(&r.text).trim().len();
+                                    reply(ui, kit, if all { &r.text } else { &short }, 40.0, (w - 40.0).min(560.0), card::note_ink(look), place);
+                                    // omp passes on only the start of a very long one.
+                                    let rest = r.cut && (all || !more) && t.v.agents.contains_key(&r.who);
+                                    if more || rest {
+                                        let (_, row) = ui.allocate_space(vec2(w, 36.0));
+                                        let mut x = row.min.x + 40.0;
+                                        if more {
+                                            let hit = link(ui, kit, pos2(x, row.center().y), if all { "Show less" } else { "Show all" }, look.accent_text);
+                                            x = hit.rect.max.x + 16.0;
+                                            if hit.clicked() {
+                                                kit.turn(&id, !all);
+                                            }
+                                        }
+                                        if rest && link(ui, kit, pos2(x, row.center().y), "Read the rest", look.accent_text).clicked() {
+                                            kit.kept.panel = Some("agents");
+                                            kit.kept.agent = r.who.clone();
+                                        }
+                                    }
                                     ui.add_space(12.0);
                                 }
                             }

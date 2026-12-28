@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
-import type { Block, Item } from './convo'
+import { brief, nested, type Block, type Item, type Report } from './convo'
 import { Island, Swarm } from './line'
 import { asks, Markdown } from './Markdown'
 import { Marks } from './Margin'
 import { strip as unmarked } from './marks'
 import { Magic, Thought, Work } from './parts'
 import { copying, offer, quote, selecting, wordsOf } from './Names'
+import { setAgent, setPanel } from './panel'
 import { moving, prefs } from './prefs'
 import { ShellCard } from './shell'
 import { Away, Glimpse, isStep, KIND, Notes, notesAt, onTheWay, runFrom, settle, Steps, type Note } from './sides'
@@ -171,6 +172,30 @@ function AssistantMessage(p: { v: View; item: Extract<Item, { k: 'assistant' }>;
 	)
 }
 
+/** What a worker brings back: the start of it, and the rest when you ask. */
+function ReportOf(p: { v: View; r: Report }) {
+	const { r } = p
+	const short = brief(r.text)
+	const [all, setAll] = createSignal(false)
+	const more = short.length < nested(r.text).trim().length
+	return (
+		<li>
+			<Island seed={r.who} size={28} mood={r.ok ? 'done' : 'failed'} />
+			<div>
+				<b>{r.who}<small>{r.ok ? 'reports back' : 'did not finish'}{r.note && ` · ${r.note}`}</small></b>
+				<Markdown text={all() ? r.text : short} />
+				<Show when={more || (r.cut && p.v.agents[r.who])}>
+					<p class="report-more">
+						<Show when={more}><button type="button" class="link" aria-expanded={all()} onClick={() => setAll(!all())}>{all() ? 'Show less' : 'Show all'}</button></Show>
+						{/* omp passes on only the start of a very long one. */}
+						<Show when={r.cut && (all() || !more) && p.v.agents[r.who]}><button type="button" class="link" onClick={() => (setAgent(r.who), setPanel('agents'))}>Read the rest</button></Show>
+					</p>
+				</Show>
+			</div>
+		</li>
+	)
+}
+
 function Fold(p: { title: string; text: string }) {
 	return (
 		<details class="fold">
@@ -212,7 +237,7 @@ function Row(p: { v: View; item: Item; at: number; last: boolean }) {
 			<Match when={as('reports')}>
 				{i => (
 					<ul class="reports">
-						<For each={i().list}>{r => <li><Island seed={r.who} size={28} mood={r.ok ? 'done' : 'failed'} /><div><b>{r.who}<small>{r.ok ? 'reports back' : 'did not finish'}</small></b><Markdown text={r.text} /></div></li>}</For>
+						<For each={i().list}>{r => <ReportOf v={p.v} r={r} />}</For>
 					</ul>
 				)}
 			</Match>

@@ -703,7 +703,8 @@ article:hover > .actions, .actions:focus-within, .aside .actions, [data-row]:las
 .advice .md { max-width: 66ch; margin: 2px 0 12px 12px; padding-left: 27px; border-left: 1px solid color-mix(in oklab, transparent, var(--kind) 45%); color: var(--ink2); font-size: .95rem; }
 .reports > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; margin: 12px 0; max-width: 72ch; animation: swap .5s var(--spring); }
 .reports > li > div > b { display: flex; gap: 8px; font-weight: 540; line-height: 28px; } .reports small { line-height: inherit; }
-.reports .md { color: var(--ink2); }
+.reports .md { color: var(--ink2); overflow-wrap: anywhere; }
+.report-more { display: flex; gap: 16px; } .report-more .link { min-height: 36px; padding: 0; }
 details.fold { padding-left: 6px; }
 .fold summary { display: flex; align-items: center; gap: 8px; min-height: 36px; color: var(--ink3); list-style: none; cursor: default; }
 .fold summary:hover { color: var(--fg); }

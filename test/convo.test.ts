@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createStore } from 'solid-js/store'
-import { applyFrame, asPrinted, cutOff, fromEntries, stillLive, type Convo } from '../src/convo.ts'
+import { applyFrame, asPrinted, brief, cutOff, fromEntries, nested, stillLive, type Convo } from '../src/convo.ts'
 
 const start = () => createStore<Convo>({ items: [], tools: {} })
 const stream = (set: any, event: object) =>
@@ -53,6 +53,22 @@ test('tool runs move from running to done and keep their intent', () => {
 	assert.equal(s.tools.c.state, 'error', 'late progress of background work does not restart it')
 })
 
+test('a report is read without what is only for omp, also a shortened or failed one', () => {
+	const of = (more: string, body: string) => (fromEntries([{ type: 'custom_message', id: '1', customType: 'async-result', content: `<vibe-turn session="a" ${more}><activity tool-calls="17" requests="2">\n- read(x)\n</activity>\n${body}\n</vibe-turn>` }]).items[0] as any).list[0]
+	assert.deepEqual(of('status="completed" duration="2m10s"', '<response truncated="true" full-output="agent://a">\nDone.\n</response>'), { who: 'a', ok: true, text: 'Done.', note: '2m10s, 17 steps', cut: true })
+	assert.deepEqual(of('status="failed"', '<response>\n(no output)\n</response>\n<error>Refused</error>'), { who: 'a', ok: false, text: 'Refused', note: '17 steps', cut: false })
+})
+test('a block of code that holds others stays one, and only then', () => {
+	assert.equal(nested('a\n```\nx\n```diff\n+ y\n```\nz\n```\nb'), 'a\n````\nx\n```diff\n+ y\n```\nz\n````\nb')
+	for (const t of ['```js\na\n```\n\n```\nb\n```', '```\nstill being written', '```sh\na\n```js\nb']) assert.equal(nested(t), t)
+})
+test('a long report shows its start, never half a block of code', () => {
+	assert.equal(brief('short'), 'short')
+	assert.equal(brief(`${'a'.repeat(300)}\n\n**Next**\n\n${'b'.repeat(700)}`), 'a'.repeat(300))
+	const code = '```\n' + 'x\n\n'.repeat(300) + '```'
+	assert.equal(brief(`Look:\n\n${code}\n\n${'end '.repeat(50)}`), `Look:\n\n${code}`)
+	assert.equal(brief(`${'a'.repeat(300)}\n\n${'b'.repeat(500)}\n\nc`+'d'.repeat(200)), 'a'.repeat(300))
+})
 test('plain command output keeps its lines and backslashes, Markdown stays as it is', () => {
 	assert.equal(asPrinted('a | C:\\u\\.local\n  b'), 'a | C:\\\\u\\\\.local  \n\u00a0\u00a0b')
 	assert.equal(asPrinted('## New\n\n- one\\two'), '## New\n\n- one\\two')
