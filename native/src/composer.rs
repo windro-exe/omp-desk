@@ -486,7 +486,11 @@ pub fn dock(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Composer, dr
             Ok(())
         });
     }
-    if let Some(how) = send.filter(|_| ready) {
+    if send.is_some() && v.images.is_empty() && v.extras.is_empty() && crate::pages::open_typed(kit, &v.id, text.trim()) {
+        text.clear();
+        s.hints.clear();
+        s.past = None;
+    } else if let Some(how) = send.filter(|_| ready) {
         // A shell command cannot take attachments, so they stay for the next message.
         let (said, pics) = if shell { (crate::pics::strip(&text, 0), vec![]) } else { crate::pics::settle(&text, &v.images) };
         let said = said.trim().to_string();

@@ -1421,6 +1421,31 @@ dialog.picker { margin-top: 11vh; }
 .chips button:hover { background: var(--wash); color: var(--fg); }
 .chips [aria-checked=true] { background: var(--glow); color: var(--accent-text); }
 .command .note { padding: 0; }
+/* what a command lists, with its actions */
+.cv section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.cv section:not(:has(*)) { display: none; }
+.cv h3 { font-weight: 430; color: var(--ink3); } .cv h3 small { margin-left: 4px; }
+.cv .choice { justify-self: start; max-width: 100%; }
+.cv-rows { display: grid; gap: 22px; } .cv-rows > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.cv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.cv-row > div { flex: 1 1 200px; min-width: 0; }
+.cv-row b { font-weight: 540; margin-right: 10px; overflow-wrap: anywhere; }
+.cv-row small { display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 7px; background: var(--wash); color: var(--ink2); font-size: .875rem; }
+.cv-row p { margin-top: 2px; color: var(--ink3); overflow-wrap: anywhere; }
+.cv-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.cv-said { padding: 8px 12px; border-radius: 10px; background: var(--wash); color: var(--ink2); max-height: 40vh; overflow: auto; user-select: text; overflow-wrap: anywhere; }
+.cv-text { user-select: text; overflow-wrap: anywhere; }
+.cv-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; }
+.cv-facts dt { color: var(--ink3); } .cv-facts dd { user-select: text; overflow-wrap: anywhere; }
+.cv-names { display: flex; flex-wrap: wrap; gap: 6px; }
+.cv-names li { padding: 3px 10px; border-radius: 8px; background: var(--wash); font: 430 .9rem var(--mono); overflow-wrap: anywhere; }
+.cv-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; } .cv-form > .button { justify-self: start; }
+.cv-form.one { grid-template-columns: minmax(0, 1fr) auto; } .cv-form.one > :is(h3, .cv-said) { grid-column: 1 / -1; }
+.cv .empty { padding: 0; text-align: left; } .cv div > .cv-said { margin-top: 8px; }
+.cv-off { display: grid; justify-items: start; gap: 12px; }
+.cv-hint { color: var(--ink3); }
+:is(.cv-version, .note-long) summary { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; font-weight: 540; list-style: none; }
+:is(.cv-version, .note-long) summary .icon { transition: transform .2s; } :is(.cv-version, .note-long)[open] summary .icon { transform: rotate(90deg); }
 .command-output { max-height: 46vh; overflow: auto; user-select: text; }
 .command-output .code figcaption span { visibility: hidden; }
 .command-output .code pre { background: var(--bg); }

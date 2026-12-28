@@ -234,7 +234,9 @@ function Row(p: { v: View; item: Item; at: number; last: boolean }) {
 								<b>{i().title}</b>
 							</Show>
 							<Show when={i().level === 'info'} fallback={<span>{strip(i().text)}</span>}>
-								<Markdown text={strip(i().text)} />
+								<Show when={i().text.split('\n').length > 40} fallback={<Markdown text={strip(i().text)} />}>
+									<details class="note-long"><summary><Icon name="chevron-right" size={14} />omp printed {i().text.split('\n').length} lines</summary><Markdown text={strip(i().text)} /></details>
+								</Show>
 							</Show>
 						</div>
 					</div>

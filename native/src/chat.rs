@@ -774,7 +774,7 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
         }
     }
     if let Some(e) = error {
-        note(ui, kit, Level::Error, "", e, t);
+        note(ui, kit, "", Level::Error, "", e, t);
     }
     let text = text_of(blocks);
     if !text.trim().is_empty() && let Some(at) = kit.asked(ui, Rect::from_min_max(top, pos2(top.x + t.w, ui.cursor().min.y + if *live { 0.0 } else { 30.0 }))) {
@@ -797,7 +797,7 @@ fn assistant(ui: &mut Ui, kit: &mut Kit, t: &Talk, i: usize, item: &Item) {
     }
 }
 
-fn note(ui: &mut Ui, kit: &mut Kit, level: Level, title: &str, text: &str, t: &Talk) {
+fn note(ui: &mut Ui, kit: &mut Kit, key: &str, level: Level, title: &str, text: &str, t: &Talk) {
     let look = kit.look;
     let quiet = level == Level::Quiet;
     let (icon, color) = match level {
@@ -815,7 +815,20 @@ fn note(ui: &mut Ui, kit: &mut Kit, level: Level, title: &str, text: &str, t: &T
         ui.add_space(4.0);
     }
     let text = strip(text);
-    if level == Level::Info {
+    let (lines, key) = (text.lines().count(), format!("print {key}"));
+    let open = lines <= 40 || kit.is_open(&key, false);
+    if lines > 40 {
+        let (_, r) = ui.allocate_space(vec2(t.w, 24.0));
+        let r = r.with_min_x(r.min.x + left);
+        let hit = press(ui, r, "print", "What omp printed");
+        arrow(ui, pos2(r.min.x + 6.0, r.min.y + 10.5), open, hit.id, look.ink3);
+        ui.painter().text(pos2(r.min.x + 20.0, r.min.y + 10.5), Align2::LEFT_CENTER, format!("omp printed {lines} lines"), sans(14.0), if hit.hovered() { look.fg } else { look.ink2 });
+        if hit.clicked() {
+            kit.turn(&key, !open);
+        }
+    }
+    if !open {
+    } else if level == Level::Info {
         reply(ui, kit, &text, left, t.w - left, card::note_ink(look), t.place);
     } else {
         let set = words(ui, kit, say(&text, sans(14.0), 21.0, if quiet { look.ink3 } else { look.ink2 }, t.w - left), left);
@@ -1059,7 +1072,7 @@ pub fn transcript(ui: &mut Ui, kit: &mut Kit, d: &Desk, v: &View, s: &mut Scroll
                         match &item.kind {
                             Kind::User(b) => user(ui, kit, &t, i, item, b, room),
                             Kind::Assistant { .. } => assistant(ui, kit, &t, i, item),
-                            Kind::Note { level, title, text } => note(ui, kit, *level, title, text, &t),
+                            Kind::Note { level, title, text } => note(ui, kit, &item.key, *level, title, text, &t),
                             Kind::Fold { title, text } => fold(ui, kit, &item.key, title, text, &t),
                             Kind::Shell { command, output, code } => {
                                 let open = kit.is_open(&format!("card {}", item.key), true);

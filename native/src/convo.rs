@@ -383,7 +383,7 @@ impl Convo {
 }
 
 /// What a command prints is mostly plain text: its lines, indents and backslashes stay. Some print Markdown.
-fn as_printed(text: &str) -> String {
+pub fn as_printed(text: &str) -> String {
     let marked = |l: &str| l.starts_with("```") || l.starts_with("* ") || l.starts_with("- ") || matches!(l.len() - l.trim_start_matches('#').len(), n @ 1..=6 if l[n..].starts_with(' '));
     if text.lines().any(marked) {
         return text.into();

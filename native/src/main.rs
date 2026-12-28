@@ -45,6 +45,7 @@ mod theme;
 #[cfg(windows)]
 mod tray;
 mod update;
+mod views;
 mod vim;
 mod well;
 // The engine both apps share.

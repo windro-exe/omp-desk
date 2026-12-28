@@ -1,0 +1,22 @@
+[
+	{ "name": "MCP servers", "view": "mcp", "text": "local one | stdio | disabled | C:\\Users\\a\\uvx.exe [user]\ndocs | http | enabled | http://127.0.0.1:9/mcp [project]", "want": { "rest": "", "rows": [
+		{ "name": "local one", "kind": "stdio", "on": "disabled", "at": "C:\\Users\\a\\uvx.exe", "scope": "user" }, { "name": "docs", "kind": "http", "on": "enabled", "at": "http://127.0.0.1:9/mcp", "scope": "project" }] } },
+	{ "name": "no MCP servers", "view": "mcp", "text": "No MCP servers configured.", "want": { "rows": [], "rest": "", "none": true } },
+	{ "name": "a new wording as it is", "view": "mcp", "text": "docs => on\nother => off", "want": { "rows": [], "rest": "docs => on\nother => off" } },
+	{ "name": "SSH hosts", "view": "ssh", "text": "box | 10.0.0.9 | me | 2222 [user]\nplain | h.example | - | 22 [user]", "want": { "rest": "", "rows": [
+		{ "name": "box", "host": "10.0.0.9", "user": "me", "port": "2222", "scope": "user" }, { "name": "plain", "host": "h.example", "user": "", "port": "22", "scope": "user" }] } },
+	{ "name": "session facts", "view": "session", "text": "Session: 01a2\nTitle: Fix: the box\nCWD: C:\\x\nComputer settings: display=active", "want": { "rest": "", "rows": [
+		{ "name": "Session", "value": "01a2" }, { "name": "Title", "value": "Fix: the box" }, { "name": "CWD", "value": "C:\\x" }] } },
+	{ "name": "accounts", "view": "session", "part": 1, "text": "OAuth accounts for Some Provider:\n1. a@b.example (active)\n2. Team\n\nPin one with `/session pin <number|email|account id>`.", "want": { "rest": "", "rows": [
+		{ "at": "1", "name": "a@b.example", "on": "(active)" }, { "at": "2", "name": "Team", "on": "" }] } },
+	{ "name": "jobs", "view": "jobs", "text": "Background Jobs\nRunning: 1\n\n```text\n[bg_1] bash (running) — 1m\n  Run the tests\n  npm test\nScout\n├─ [Scout] task (completed) — 12s Helper\n│  Look around\n└─ Other\n```", "want": { "rest": "", "rows": [
+		{ "name": "bg_1", "kind": "bash", "state": "running", "time": "1m", "agent": "", "more": "Run the tests npm test" }, { "name": "Scout", "kind": "task", "state": "completed", "time": "12s", "agent": "Helper", "more": "Look around" }] } },
+	{ "name": "jobs in a new wording as they are", "view": "jobs", "text": "Jobs\none: running", "want": { "rows": [], "rest": "Jobs\none: running" } },
+	{ "name": "tools", "view": "tools", "text": "* read\n- debug\n~ debug", "want": { "rest": "", "rows": [{ "on": "*", "name": "read" }, { "on": "-", "name": "debug" }, { "on": "~", "name": "debug" }] } },
+	{ "name": "folders", "view": "dirs", "text": "Workspace directories:\n  C:\\my work (working directory)\n  C:\\x", "want": { "rest": "", "rows": [{ "name": "C:\\my work", "on": "(working directory)" }, { "name": "C:\\x", "on": "" }] } },
+	{ "name": "presets", "view": "modelpreset", "text": "Model presets: day, night", "want": { "rest": "", "rows": [{ "name": "day" }, { "name": "night" }] } },
+	{ "name": "sampling", "view": "sampling", "text": "temperature: 0.7, top_p: provider default", "want": { "rest": "", "rows": [{ "name": "temperature", "value": "0.7" }, { "name": "top_p", "value": "provider default" }] } },
+	{ "name": "scans under way", "view": "security", "text": "[\n  {\n    \"scanId\": \"s1\",\n    \"phase\": \"reviewing\",\n    \"findingCount\": 2\n  }\n]", "want": { "rest": "", "rows": [{ "scanId": "s1", "phase": "reviewing", "findingCount": "2" }] } },
+	{ "name": "stored scans", "view": "security", "part": 1, "text": "sec_1 completed 3 finding(s) omp native", "want": { "rest": "", "rows": [{ "name": "sec_1", "state": "completed", "count": "3", "by": "omp native" }] } },
+	{ "name": "no account to choose while omp works", "view": "session", "part": 1, "text": "Cannot pin an account while the session is streaming.", "want": { "none": true, "rest": "", "rows": [] } }
+]

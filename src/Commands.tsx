@@ -12,6 +12,8 @@ import { setQuery } from './settings/rows'
 import { setCwd } from './setup'
 import { goHome, open } from './Sidebar'
 import { act, agentOf, agents, ask, busy, capture, command, deskOf, ensure, fetchAgents, handOver, isDesktop, isHidden, nameOf, prompt, quietly, recentFolders, runCommand, set, setCapture, setEditorText, short, state, toggleVibe, useAgent, vibeOn, view, type View } from './store'
+import { CommandView } from './CommandView'
+import { looksAt, shownFor } from './views'
 import { byGroup, Dialog, Icon, IconButton, Picker, rank, strip, Switch } from './ui'
 
 /** How the groups of the command menu follow each other. */
@@ -45,9 +47,6 @@ function CommandDialog(p: { v: View; cmd: any }) {
 		// Commands that hand work to the model belong in the conversation.
 		if (await runCommand(p.v.id, line())) close()
 	}
-	// Only commands that just print may run on opening; `/share` uploads the session.
-	const info = /^(tools|dirs)$/.test(p.cmd.name)
-	if (info) queueMicrotask(() => act(run()))
 	onCleanup(() => setCapture())
 	const output = () => strip(capture()?.lines.join('\n\n') ?? '')
 	return (
@@ -58,39 +57,37 @@ function CommandDialog(p: { v: View; cmd: any }) {
 				<p>{p.cmd.description}</p>
 				<IconButton icon="x" label="Close" onClick={close} />
 			</header>
-			<Show when={!info}>
-				<form onSubmit={e => (e.preventDefault(), act(run()))}>
-					<Show when={subs.length}>
-						<div class="chips" role="radiogroup" aria-label="Action">
-							<For each={subs}>
-								{s => (
-									<button type="button" role="radio" aria-checked={sub() === s.name} title={s.description} onClick={() => (setSub(sub() === s.name ? '' : s.name), setConfirm(false))}>
-										{s.name}
-									</button>
-								)}
-							</For>
-						</div>
-						<Show when={current()?.description}>
-							<p class="hint">{current().description}</p>
-						</Show>
+			<form onSubmit={e => (e.preventDefault(), act(run()))}>
+				<Show when={subs.length}>
+					<div class="chips" role="radiogroup" aria-label="Action">
+						<For each={subs}>
+							{s => (
+								<button type="button" role="radio" aria-checked={sub() === s.name} title={s.description} onClick={() => (setSub(sub() === s.name ? '' : s.name), setConfirm(false))}>
+									{s.name}
+								</button>
+							)}
+						</For>
+					</div>
+					<Show when={current()?.description}>
+						<p class="hint">{current().description}</p>
 					</Show>
-					<Show when={subs.length || p.cmd.input?.hint}>
-					<input type="text" aria-label="Arguments" autofocus placeholder={current()?.usage ?? (sub() ? undefined : p.cmd.input?.hint) ?? 'Arguments (optional)'} value={args()} onInput={e => (setArgs(e.currentTarget.value), setConfirm(false))} spellcheck={false} />
-					</Show>
-					<Show when={confirm()}>
-						<p class="note warning">
-							<Icon name="triangle-alert" size={14} />
-							<span>This cannot be undone. Run it again to confirm.</span>
-						</p>
-					</Show>
-					<footer>
-						<code>{line()}</code>
-						<button class="button primary" classList={{ danger: confirm() }} disabled={capture()?.running}>
-							{capture()?.running ? 'Running…' : confirm() ? 'Yes, run it' : 'Run'}
-						</button>
-					</footer>
-				</form>
-			</Show>
+				</Show>
+				<Show when={subs.length || p.cmd.input?.hint}>
+				<input type="text" aria-label="Arguments" autofocus placeholder={current()?.usage ?? (sub() ? undefined : p.cmd.input?.hint) ?? 'Arguments (optional)'} value={args()} onInput={e => (setArgs(e.currentTarget.value), setConfirm(false))} spellcheck={false} />
+				</Show>
+				<Show when={confirm()}>
+					<p class="note warning">
+						<Icon name="triangle-alert" size={14} />
+						<span>This cannot be undone. Run it again to confirm.</span>
+					</p>
+				</Show>
+				<footer>
+					<code>{line()}</code>
+					<button class="button primary" classList={{ danger: confirm() }} disabled={capture()?.running}>
+						{capture()?.running ? 'Running…' : confirm() ? 'Yes, run it' : 'Run'}
+					</button>
+				</footer>
+			</form>
 			<Show when={ran()}>
 				<div class="command-output" aria-live="polite">
 					<Show when={output()} fallback={<p class="empty">{capture()?.running ? 'Running…' : 'Done. omp printed nothing.'}</p>}>
@@ -103,7 +100,7 @@ function CommandDialog(p: { v: View; cmd: any }) {
 }
 export const CommandHost = () => (
 	<Show when={chosen() && view()} keyed>
-		{v => (GIVE[chosen().name] ? <Giving v={v} name={chosen().name} /> : chosen().name === 'schedule' ? <Later v={v} /> : <CommandDialog v={v} cmd={chosen()} />)}
+		{v => (GIVE[chosen().name] ? <Giving v={v} name={chosen().name} /> : chosen().name === 'schedule' ? <Later v={v} /> : shownFor(chosen().name) ? <CommandView v={v} shown={shownFor(chosen().name)!} /> : <CommandDialog v={v} cmd={chosen()} />)}
 	</Show>
 )
 
@@ -111,13 +108,19 @@ export const CommandHost = () => (
 export function openCommand(v: View, c: any) {
 	const screens: Record<string, () => void> = {
 		model: () => openBox('model'), switch: () => openBox('model'), effort: () => openBox('effort'), compact: () => setOverlay('compact'), usage: () => setOverlay('usage'),
-		agent: () => setOverlay('modes'), goal: () => setPanel('info'), context: () => setPanel('info'), plan: () => setOverlay('modes'), vibe: () => setOverlay('modes'), loop: () => setOverlay('modes'), fast: () => setOverlay('modes'), slow: () => setOverlay('modes'), plugins: () => setOverlay('plugins'), marketplace: () => setOverlay('plugins'), precise: () => setOverlay('modes'),
+		agent: () => setOverlay('modes'), goal: () => setPanel('info'), context: () => setPanel('info'), 'add-dir': () => setChosen({ name: 'dirs' }), 'remove-dir': () => setChosen({ name: 'dirs' }), todo: () => setPanel('todos'), advisor: () => setOverlay('modes'), plan: () => setOverlay('modes'), vibe: () => setOverlay('modes'), loop: () => setOverlay('modes'), fast: () => setOverlay('modes'), slow: () => setOverlay('modes'), plugins: () => setOverlay('plugins'), marketplace: () => setOverlay('plugins'), precise: () => setOverlay('modes'),
 		pause: () => act(quietly(v.id, '/pause')), 'plan-review': () => act(quietly(v.id, '/plan-review')),
 	}
 	setOverlay('')
 	const ours = screens[c.name] || GIVE[c.name] || c.name === 'schedule'
 	if (c.source !== 'builtin' && !ours) return void setEditorText({ view: v.id, join: 'before', text: `/${c.name} ` })
 	;(screens[c.name] ?? (() => setChosen(c)))()
+}
+/** Shows the view of a command that was typed only to look at it. False when omp has to get the line. */
+export function openTyped(v: View, line: string) {
+	const name = looksAt(line)
+	if (name) openCommand(v, { name, source: 'builtin' })
+	return !!name
 }
 
 export function Palette() {

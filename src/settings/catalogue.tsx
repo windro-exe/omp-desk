@@ -137,7 +137,7 @@ export const chosen = (id: string) => options(id).find(o => o[0] === val(id))?.[
 // ---- controls ----
 
 /** A round of stops: for things that go from little to much. */
-const Steps = (p: { label: string; list: Opt[]; value: unknown; live?: boolean; onChange: (v: unknown) => void }) => {
+export const Steps = (p: { label: string; list: Opt[]; value: unknown; live?: boolean; onChange: (v: unknown) => void }) => {
 	// omp is asked to save once, when you let go.
 	const [held, setHeld] = createSignal<number>()
 	const at = () => held() ?? Math.max(0, p.list.findIndex(o => o[0] === p.value))

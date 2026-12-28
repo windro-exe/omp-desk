@@ -1,0 +1,123 @@
+{
+	"mcp": {
+		"icon": "plug", "title": "MCP servers", "text": "Programs and services that give omp more tools.", "opens": ["", "list", "help"],
+		"hint": "Changes reach omp when the session restarts.", "restart": true,
+		"words": { "stdio": "Program", "http": "Web", "sse": "Web", "user": "Every project", "project": "This project" },
+		"parts": [{
+			"load": "/mcp list", "row": "^(?<name>.+?) \\| (?<kind>\\S+) \\| (?<on>enabled|disabled) \\| (?<at>.*) \\[(?<scope>user|project)\\]$",
+			"none": "^No MCP servers", "empty": "No servers in omp's own list yet. Those of plugins and other tools are not shown here.",
+			"note": ["{at}"], "tags": ["{kind}", "{scope}"], "switch": { "field": "on", "is": "enabled", "on": "/mcp enable {name}", "off": "/mcp disable {name}" },
+			"acts": [
+				{ "label": "Test", "line": "/mcp test {name}", "if": { "on": ["enabled"] } },
+				{ "label": "Sign in again", "line": "/mcp reauth {name}", "if": { "kind": ["http", "sse"], "on": ["enabled"] } },
+				{ "label": "Remove", "line": "/mcp remove {name} --scope {scope}", "sure": "Really remove?" }
+			]
+		}],
+		"acts": [{ "label": "Resources", "line": "/mcp resources", "needs": 0 }, { "label": "Prompts", "line": "/mcp prompts", "needs": 0 }],
+		"forms": [{
+			"title": "Add a server", "verb": "Add", "line": ["/mcp add {name}", "--scope {scope}", "--url {url}", "-- {command}"],
+			"fields": [
+				{ "key": "name", "hint": "Name", "word": true },
+				{ "key": "at", "hint": "https://… or a command to run", "as": ["url", "command"] },
+				{ "key": "scope", "pick": [["user", "Every project"], ["project", "This project"]] }
+			]
+		}]
+	},
+	"ssh": {
+		"icon": "monitor", "title": "SSH hosts", "text": "Computers omp can work on.", "opens": ["", "list", "help"],
+		"words": { "user": "Every project", "project": "This project" },
+		"parts": [{
+			"load": "/ssh list", "row": "^(?<name>.+?) \\| (?<host>.*?) \\| (?:-|(?<user>.*?)) \\| (?<port>\\d+) \\[(?<scope>user|project)\\]$",
+			"none": "^No SSH hosts", "empty": "No hosts saved yet.",
+			"note": ["{host}", "port {port}", "as {user}"], "tags": ["{scope}"],
+			"acts": [{ "label": "Remove", "line": "/ssh remove {name} --scope {scope}", "sure": "Really remove?" }]
+		}],
+		"forms": [{
+			"title": "Add a host", "verb": "Add", "line": ["/ssh add {name}", "--host {host}", "--user {user}", "--port {port}", "--key {key}", "--scope {scope}"],
+			"fields": [
+				{ "key": "name", "hint": "Name", "word": true }, { "key": "host", "hint": "Host or address", "word": true },
+				{ "key": "user", "hint": "User (optional)", "word": true, "may": true }, { "key": "port", "hint": "Port (22)", "word": true, "may": true },
+				{ "key": "key", "hint": "Path of the key file (optional)", "quote": true, "may": true },
+				{ "key": "scope", "pick": [["user", "Every project"], ["project", "This project"]] }
+			]
+		}]
+	},
+	"session": {
+		"icon": "hard-drive", "title": "This session", "text": "", "opens": ["", "info", "pin"],
+		"words": { "Session": "Id", "CWD": "Folder", "Fast tier": "Fast" },
+		"parts": [
+			{ "load": "/session info", "kind": "facts", "row": "^(?<name>[^:]+): (?<value>.*)$", "skip": "^Computer (prelude|settings)" },
+			{
+				"title": "Account for this session", "load": "/session pin", "row": "^(?<at>\\d+)\\. (?<name>.+?)(?<on> \\(active\\))?$", "skip": "^(OAuth accounts for|Pin one with|$)", "none": "^(No stored OAuth|Select a model|Cannot pin)",
+				"tags": ["{on}"], "acts": [{ "label": "Use this one", "line": "/session pin {at}" }]
+			}
+		],
+		"acts": [{ "label": "Pick the account automatically", "line": "/session unpin", "needs": 1 }, { "label": "Delete session", "line": "/session delete", "sure": "Delete it for good?", "shut": "Session deleted" }],
+		"forms": [{ "title": "Rename", "verb": "Rename", "line": ["/rename {title}"], "fields": [{ "key": "title", "hint": "New name" }] }]
+	},
+	"jobs": {
+		"icon": "hourglass", "title": "Background jobs", "text": "What still runs while the conversation goes on.", "opens": ["", "full"], "every": 4,
+		"parts": [{
+			"load": "/jobs", "row": "\\[(?<name>[^\\]]+)\\] (?<kind>\\S+) \\((?<state>\\w+)\\) — (?<time>\\S+)(?: (?<agent>.*))?$", "more": true,
+			"skip": "^([^\\s\\[│|├└╰+][^\\[]*|\\s*|[│| ]*[├└╰|`+][─-]+ [^\\[]*)$", "none": "^No background jobs", "empty": "Nothing runs in the background.",
+			"note": ["{more}"], "tags": ["{kind}", "{state}", "{time}", "{agent}"],
+			"acts": [{ "label": "Stop", "line": "/jobs kill {name}", "if": { "state": ["running"] }, "sure": "Really stop?" }]
+		}],
+		"acts": [{ "label": "Stop all", "line": "/jobs kill all", "needs": 0, "sure": "Stop every job?" }]
+	},
+	"tools": {
+		"icon": "wrench", "title": "Tools", "text": "What omp can use in this session.", "opens": [""],
+		"parts": [{ "load": "/tools", "kind": "names", "row": "^(?<on>[*~-]) (?<name>.+)$", "none": "^No tools", "empty": "omp has no tools here.", "groups": [["*", "On"], ["~", "On, through the shell"], ["-", "Off"]] }]
+	},
+	"dirs": {
+		"icon": "folder-open", "title": "Folders", "text": "Where omp may work in this session.", "opens": [""],
+		"parts": [{
+			"load": "/dirs", "row": "^  (?<name>.+?)(?<on> \\(working directory\\))?$", "skip": "^Workspace directories:$", "tags": ["{on}"],
+			"acts": [{ "label": "Remove", "line": "/remove-dir {name}", "if": { "on": [""] }, "sure": "Take it out?" }]
+		}],
+		"forms": [{ "title": "Add a folder", "verb": "Add", "line": ["/add-dir {path}"], "fields": [{ "key": "path", "hint": "Full path of the folder" }] }]
+	},
+	"memory": {
+		"icon": "brain", "title": "Memory", "text": "What omp remembers between sessions.", "opens": ["", "view", "stats", "queue", "diagnose"], "find": "Memory Backend", "off": "backend is off|the off backend",
+		"parts": [
+			{ "tab": "Contents", "load": "/memory view", "kind": "text", "none": "^Memory payload is empty", "empty": "Nothing is remembered yet, or memory is switched off." },
+			{ "tab": "Numbers", "load": "/memory stats", "kind": "text" },
+			{ "tab": "Waiting", "load": "/memory queue", "kind": "text" },
+			{ "tab": "Check", "load": "/memory diagnose", "kind": "text" }
+		],
+		"acts": [{ "label": "Tidy up now", "line": "/memory sync" }, { "label": "Clear", "line": "/memory clear", "sure": "Forget everything?" }]
+	},
+	"modelpreset": {
+		"icon": "layers", "title": "Model presets", "text": "Your models for each role and the effort, saved under a name.", "opens": ["", "list"],
+		"parts": [{
+			"load": "/modelpreset list", "split": ["^Model presets: ", ", "], "row": "^(?<name>[\\w-]+)$", "none": "^No model presets", "empty": "No presets saved yet.",
+			"acts": [{ "label": "Use", "line": "/modelpreset switch {name}" }, { "label": "Delete", "line": "/modelpreset delete {name}", "sure": "Really delete?" }]
+		}],
+		"acts": [{ "label": "Back to the models from the settings", "line": "/modelpreset clear", "needs": 0 }],
+		"forms": [{ "title": "Save what is set now", "verb": "Save", "line": ["/modelpreset save {name}"], "fields": [{ "key": "name", "hint": "Name", "word": true }] }]
+	},
+	"sampling": {
+		"icon": "sliders-horizontal", "title": "Sampling", "text": "How freely the model picks its words, in this session. Not every provider listens.", "opens": [""],
+		"words": { "temperature": "Temperature", "top_p": "Top P", "top_k": "Top K", "provider default": "Default" },
+		"parts": [{
+			"load": "/sampling", "split": ["", ", "], "row": "^(?<name>\\w+): (?<value>.+)$",
+			"steps": { "line": "/sampling {name} {value}", "by": { "temperature": ["default", "0", "0.2", "0.4", "0.7", "1", "1.3", "1.6", "2"], "top_p": ["default", "0.1", "0.3", "0.5", "0.7", "0.9", "1"], "top_k": ["default", "1", "10", "20", "40", "80", "200"] } }
+		}]
+	},
+	"security": {
+		"icon": "shield-question-mark", "title": "Security scans", "text": "omp looks through the project for weak spots.", "opens": ["", "scans", "status"], "find": "Security", "off": "^Security is disabled", "every": 8,
+		"words": { "scan": "Scan" },
+		"parts": [
+			{
+				"title": "Under way", "load": "/security status", "kind": "json", "none": "^\\[\\]$", "name": "{scanId}", "note": ["{error}"], "tags": ["{phase}", "{findingCount} found"],
+				"acts": [{ "label": "Stop", "line": "/security cancel {operationId}", "if": { "phase": ["queued", "preparing", "reviewing", "publishing"] }, "sure": "Really stop?" }]
+			},
+			{
+				"title": "Stored", "load": "/security scans", "row": "^(?<name>\\S+) (?<state>\\S+) (?<count>\\d+) finding\\(s\\) (?<by>.*)$", "none": "^No security scans", "empty": "No scans of this project yet.",
+				"tags": ["{state}", "{count} found"], "note": ["{by}"], "acts": [{ "label": "Read", "line": "/security show {name}" }]
+			}
+		],
+		"acts": [{ "label": "Scan this project", "line": "/security scan", "sure": "It uses your model. Start?" }]
+	},
+	"changelog": { "icon": "scroll-text", "title": "What is new in omp", "text": "", "opens": [""], "parts": [{ "load": "/changelog", "kind": "log" }] }
+}

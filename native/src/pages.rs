@@ -36,6 +36,7 @@ pub struct Sheets {
     get: bool,
     found: Arc<Mutex<Option<&'static str>>>,
     over: Arc<Mutex<bool>>,
+    shown: crate::views::State,
     /// Every setting, to be found from the command menu.
     known: Vec<Arc<settings::Entry>>,
 }
@@ -73,7 +74,9 @@ fn open_command(h: &Hand, d: &mut Desk, k: &mut Kept, id: &str, c: &Value) {
         "compact" => k.sheet = Some("compact"),
         "usage" => k.sheet = Some("usage"),
         "goal" | "context" => k.panel = Some("info"),
-        "agent" | "plan" | "vibe" | "loop" | "fast" | "slow" | "precise" => k.sheet = Some("modes"),
+        "todo" => k.panel = Some("todos"),
+        "add-dir" | "remove-dir" => (k.chosen, k.sheet) = (Some(json!({ "name": "dirs" })), Some("command")),
+        "advisor" | "agent" | "plan" | "vibe" | "loop" | "fast" | "slow" | "precise" => k.sheet = Some("modes"),
         "plugins" | "marketplace" => k.act = Some("plugins"),
         "pause" | "plan-review" => quietly(h, id, &format!("/{name}")),
         "schedule" => k.sheet = Some("schedule"),
@@ -84,6 +87,14 @@ fn open_command(h: &Hand, d: &mut Desk, k: &mut Kept, id: &str, c: &Value) {
             k.sheet = Some("command");
         }
     }
+}
+
+/// Shows the view of a command that was typed only to look at it. False when omp has to get the line.
+pub fn open_typed(kit: &mut Kit, id: &str, line: &str) -> bool {
+    let Some(name) = crate::views::looks_at(line) else { return false };
+    let (c, id) = (json!({ "name": name, "source": "builtin" }), id.to_string());
+    kit.later(move |h, d, k| open_command(h, d, k, &id, &c));
+    true
 }
 
 #[derive(Clone)]
@@ -210,6 +221,10 @@ impl Sheets {
             ("compact", Some(v)) => sheet(ui, kit, now, 600.0, |ui, kit, w| self.compact(ui, kit, v, w)),
             ("schedule", Some(v)) => sheet(ui, kit, now, 600.0, |ui, kit, w| beside::later(ui, kit, v, self, w)),
             ("command", Some(v)) => match kit.kept.chosen.clone() {
+                Some(c) if crate::views::of(s(&c, "name")).is_some() => {
+                    let (view, fresh, mut over) = (crate::views::of(s(&c, "name")).expect("asked"), self.fresh, false);
+                    sheet(ui, kit, now, 600.0, |ui, kit, w| over = crate::views::page(ui, kit, d, v, view, &mut self.shown, fresh, w)) || over
+                }
                 Some(c) => sheet(ui, kit, now, 600.0, |ui, kit, w| self.command(ui, kit, d, v, &c, w)) || std::mem::take(&mut *self.over.lock().unwrap()),
                 None => true,
             },
@@ -920,48 +935,44 @@ impl Sheets {
         let line = ["/".to_string() + name, self.sub.clone(), self.args.trim().into()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
         let out = d.capture.as_ref().filter(|c| c.view == v.id);
         let running = out.is_some_and(|c| c.running);
-        // Only commands that just print may run on opening; `/share` uploads the session.
-        let info = matches!(name, "tools" | "dirs");
-        let mut go = info && self.fresh;
-        if !info {
-            if !subs.is_empty() {
-                let names: Vec<&str> = subs.iter().map(|x| s(x, "name")).collect();
-                if let Some(i) = chips(ui, kit, &names, names.iter().position(|n| *n == self.sub), w, true) {
-                    self.sub = if self.sub == names[i] { String::new() } else { names[i].into() };
-                    self.sure = false;
-                }
-                ui.add_space(12.0);
+        let mut go = false;
+        if !subs.is_empty() {
+            let names: Vec<&str> = subs.iter().map(|x| s(x, "name")).collect();
+            if let Some(i) = chips(ui, kit, &names, names.iter().position(|n| *n == self.sub), w, true) {
+                self.sub = if self.sub == names[i] { String::new() } else { names[i].into() };
+                self.sure = false;
             }
-            let now = subs.iter().find(|x| s(x, "name") == self.sub);
-            if let Some(t) = now.map(|x| s(x, "description")).filter(|t| !t.is_empty()) {
-                words(ui, kit, say(t, sans(14.0), 21.0, look.ink3, w), 0.0);
-                ui.add_space(12.0);
-            }
-            let wants = s(&c["input"], "hint");
-            if !subs.is_empty() || !wants.is_empty() {
-                let hint = now.map(|x| s(x, "usage")).filter(|t| !t.is_empty()).or(Some(wants).filter(|t| self.sub.is_empty() && !t.is_empty())).unwrap_or("Arguments (optional)");
-                let (_, r) = ui.allocate_space(vec2(w, 40.0));
-                let id = Id::unique("args");
-                if self.fresh {
-                    ui.memory_mut(|m| m.request_focus(id));
-                }
-                let was = self.args.clone();
-                let res = typed(ui, kit, r, id, &mut self.args, hint, false, false);
-                go |= res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                self.sure &= was == self.args;
-                ui.add_space(16.0);
-            }
-            if self.sure {
-                let (_, r) = ui.allocate_space(vec2(w, 34.0));
-                art::icon(ui.painter(), "triangle-alert", r.left_center() + vec2(7.0, -5.0), 14.0, look.warn);
-                ui.painter().text(r.left_center() + vec2(24.0, -5.0), Align2::LEFT_CENTER, "This cannot be undone. Run it again to confirm.", sans(14.0), look.warn);
-            }
-            let (_, r) = ui.allocate_space(vec2(w, 36.0));
-            let t = if running { "Running…" } else if self.sure { "Yes, run it" } else { "Run" };
-            let bw = wide(ui.painter(), t, mid(14.0)) + 32.0;
-            cut(ui.painter(), r.left_center(), &line, mono(12.6), look.ink2, w - bw - 16.0);
-            go |= pill(ui, kit, pos2(r.max.x - bw, r.min.y), t, true, false).clicked();
+            ui.add_space(12.0);
         }
+        let now = subs.iter().find(|x| s(x, "name") == self.sub);
+        if let Some(t) = now.map(|x| s(x, "description")).filter(|t| !t.is_empty()) {
+            words(ui, kit, say(t, sans(14.0), 21.0, look.ink3, w), 0.0);
+            ui.add_space(12.0);
+        }
+        let wants = s(&c["input"], "hint");
+        if !subs.is_empty() || !wants.is_empty() {
+            let hint = now.map(|x| s(x, "usage")).filter(|t| !t.is_empty()).or(Some(wants).filter(|t| self.sub.is_empty() && !t.is_empty())).unwrap_or("Arguments (optional)");
+            let (_, r) = ui.allocate_space(vec2(w, 40.0));
+            let id = Id::unique("args");
+            if self.fresh {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            let was = self.args.clone();
+            let res = typed(ui, kit, r, id, &mut self.args, hint, false, false);
+            go |= res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            self.sure &= was == self.args;
+            ui.add_space(16.0);
+        }
+        if self.sure {
+            let (_, r) = ui.allocate_space(vec2(w, 34.0));
+            art::icon(ui.painter(), "triangle-alert", r.left_center() + vec2(7.0, -5.0), 14.0, look.warn);
+            ui.painter().text(r.left_center() + vec2(24.0, -5.0), Align2::LEFT_CENTER, "This cannot be undone. Run it again to confirm.", sans(14.0), look.warn);
+        }
+        let (_, r) = ui.allocate_space(vec2(w, 36.0));
+        let t = if running { "Running…" } else if self.sure { "Yes, run it" } else { "Run" };
+        let bw = wide(ui.painter(), t, mid(14.0)) + 32.0;
+        cut(ui.painter(), r.left_center(), &line, mono(12.6), look.ink2, w - bw - 16.0);
+        go |= pill(ui, kit, pos2(r.max.x - bw, r.min.y), t, true, false).clicked();
         if go && !running {
             if destructive(&line) && !self.sure {
                 self.sure = true;
