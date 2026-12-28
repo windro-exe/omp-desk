@@ -2,6 +2,15 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.7 (28 December 2026)
+
+- A plugin store: Browse has the plugins of your marketplaces, those on npm made for omp or for Pi, and more marketplaces from GitHub, all with one search.
+- Press a marketplace, or Browse beside it, to see everything it has.
+- Before you install, a plugin shows its skills, commands, agents and servers, who made it, how many use it, and the command to copy.
+- One box installs from anywhere: a link, a name, a folder, or a line copied from a README.
+- omp starts again by itself after you change a plugin or a skill. Sessions that work, wait for your answer or are in a mode do so once they are free.
+- An installed plugin lists only its own skills, and a command that opens a page no longer stays in the message box on the phone.
+
 ## 0.7.6 (28 December 2026)
 
 - omp's commands open as views with their buttons, on the computer and the phone: /mcp, /ssh, /session, /jobs, /tools, /dirs, /memory, /modelpreset, /sampling, /security and /changelog. Add, test, switch and remove MCP servers, stop background jobs, rename a session. What removes or deletes asks a second time.
