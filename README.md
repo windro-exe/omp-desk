@@ -20,7 +20,7 @@ Open `omp-desk.exe` and it goes into your own folder, without an administrator. 
 
 The file is not signed for Windows, so Windows may ask before it starts it.
 
-From then on both apps update themselves: Settings, Updates. They look at GitHub every few hours and only take what carries the owner's signature. On the phone most updates need no installation; when the app itself changes, Android asks you first.
+From then on both apps update themselves: Settings, Updates. They look at GitHub about every five minutes and only take what carries the owner's signature. On the phone most updates need no installation; when the app itself changes, Android asks you first.
 
 ## Phone
 

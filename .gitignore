@@ -17,3 +17,6 @@ native/target
 /release
 /archive
 .claude
+
+# The owner's handoff: private notes, test tools and the Android kit.
+/handoff
