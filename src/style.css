@@ -693,16 +693,16 @@ article:hover > .actions, .actions:focus-within, .aside .actions, [data-row]:las
 .advice summary { display: flex; align-items: center; gap: 8px; min-height: 34px; margin-left: -8px; padding: 0 10px 0 13px; border-radius: 10px; color: var(--ink3); font-size: .93rem; list-style: none; cursor: default; }
 .advice summary:hover, .advice[open] summary { color: var(--ink2); }
 .advice summary:hover { background: var(--wash); }
-.advice summary > .icon:first-child, .advice em { color: var(--kind); }
-.advice b { font-weight: 540; color: var(--ink2); }
-.advice em { font-style: normal; text-transform: capitalize; }
-.advice span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.advice[open] span { visibility: hidden; }
+.advice summary > :is(.icon:first-child, em) { color: var(--kind); }
+.advice summary b { font-weight: 540; color: var(--ink2); }
+.advice summary em { font-style: normal; text-transform: capitalize; }
+.advice summary span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.advice[open] summary span { visibility: hidden; }
 .advice .turn { transition: transform .45s var(--spring); transform: rotate(-90deg); }
 .advice[open] .turn { transform: none; }
 .advice .md { max-width: 66ch; margin: 2px 0 12px 12px; padding-left: 27px; border-left: 1px solid color-mix(in oklab, transparent, var(--kind) 45%); color: var(--ink2); font-size: .95rem; }
-.reports li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; margin: 12px 0; max-width: 72ch; animation: swap .5s var(--spring); }
-.reports b { display: flex; gap: 8px; font-weight: 540; line-height: 28px; } .reports small { line-height: inherit; }
+.reports > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; margin: 12px 0; max-width: 72ch; animation: swap .5s var(--spring); }
+.reports > li > div > b { display: flex; gap: 8px; font-weight: 540; line-height: 28px; } .reports small { line-height: inherit; }
 .reports .md { color: var(--ink2); }
 details.fold { padding-left: 6px; }
 .fold summary { display: flex; align-items: center; gap: 8px; min-height: 36px; color: var(--ink3); list-style: none; cursor: default; }
@@ -1782,7 +1782,7 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 .ad-side article { --k: var(--ink3); position: relative; padding-left: 14px; font-size: .93rem; color: var(--ink2); } .ad-side .k-concern { --k: var(--warning); } .ad-side .k-blocker { --k: var(--error); }
 .ad-side article::before { content: ''; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; background: radial-gradient(circle, var(--k) 1.1px, transparent 1.5px) center top / 3px 6px repeat-y; }
 .ad-side header { display: flex; align-items: center; gap: 10px; min-height: 24px; } .ad-side header b { font-weight: 540; color: var(--ink2); }
-.ad-side em { display: inline-flex; align-items: center; gap: 5px; font-style: normal; text-transform: capitalize; color: var(--k); }
+.ad-side header em { display: inline-flex; align-items: center; gap: 5px; font-style: normal; text-transform: capitalize; color: var(--k); }
 .ad-text { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; } .open > .ad-text { display: block; }
 .ad-side article > button { min-height: 30px; color: var(--accent-text); }
 

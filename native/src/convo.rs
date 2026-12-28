@@ -279,7 +279,7 @@ impl Convo {
                     }
                 }
             }
-            "command_output" => self.note(Level::Info, s(&f["text"]), ""),
+            "command_output" => self.note(Level::Info, as_printed(&s(&f["text"])), ""),
             "notice" => self.note(Level::of(&s(&f["level"])), s(&f["message"]), &s(&f["source"])),
             "auto_retry_start" => {
                 let wait = (f["delayMs"].as_f64().unwrap_or_default() / 1000.0).round();
@@ -382,6 +382,18 @@ impl Convo {
     }
 }
 
+/// What a command prints is mostly plain text: its lines, indents and backslashes stay. Some print Markdown.
+fn as_printed(text: &str) -> String {
+    let marked = |l: &str| l.starts_with("```") || l.starts_with("* ") || l.starts_with("- ") || matches!(l.len() - l.trim_start_matches('#').len(), n @ 1..=6 if l[n..].starts_with(' '));
+    if text.lines().any(marked) {
+        return text.into();
+    }
+    let kept = |l: &str| {
+        let words = l.trim_start_matches(' ');
+        "\u{a0}".repeat(l.len() - words.len()) + &words.replace('\\', "\\\\")
+    };
+    text.lines().map(kept).collect::<Vec<_>>().join("  \n")
+}
 fn fill(blocks: &mut Vec<Block>, i: usize, b: Block) {
     while blocks.len() <= i {
         blocks.push(Block::Text(String::new()));
@@ -446,6 +458,12 @@ mod tests {
         ended.renew(saved());
         other.renew(saved());
         assert_eq!((ended.items.len(), other.items.len()), (1, 2));
+    }
+
+    #[test]
+    fn plain_command_output_keeps_its_lines() {
+        assert_eq!(as_printed("a | C:\\u\\.local\n  b"), "a | C:\\\\u\\\\.local  \n\u{a0}\u{a0}b");
+        assert_eq!(as_printed("## New\n\n- one\\two"), "## New\n\n- one\\two");
     }
 
     #[test]

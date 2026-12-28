@@ -100,6 +100,9 @@ let notes = 0
 export const note = (set: Set, level: 'info' | 'warning' | 'error' | 'quiet', text: string, title?: string) =>
 	set('items', (list: Item[]) => [...list, { k: 'note', key: `n${++notes}`, level, text, title }])
 
+/** What a command prints is mostly plain text: its lines, indents and backslashes stay. Some print Markdown. */
+export const asPrinted = (text: string) => (/^(#{1,6} |```|[*-] )/m.test(text) ? text : text.replace(/\\/g, '\\\\').replace(/^ +/gm, s => '\u00a0'.repeat(s.length)).replace(/\n/g, '  \n'))
+
 /** Applies one live frame. Frames that do not touch the transcript are ignored. */
 export function applyFrame(set: Set, f: any) {
 	switch (f.type) {
@@ -132,7 +135,7 @@ export function applyFrame(set: Set, f: any) {
 		case 'tool_execution_end':
 			return set('tools', f.toolCallId, (t?: ToolRun) => ({ ...t, state: f.isError ? 'error' : 'done', result: f.result ?? t?.result, ended: Date.now() }))
 		case 'command_output':
-			return note(set, 'info', f.text)
+			return note(set, 'info', asPrinted(f.text))
 		case 'notice':
 			return note(set, f.level, f.message, f.source)
 		case 'auto_retry_start':
