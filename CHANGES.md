@@ -2,6 +2,11 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.10 (28 December 2026)
+
+- When omp's update to its todo list does not go through, the chat says so quietly in grey, "list not changed", and no longer shows it as a failure. Open it to read the full message.
+- On the computer that message is no longer cut off at the right.
+
 ## 0.7.9 (28 December 2026)
 
 - What a worker reports in vibe mode reads as text again. Long reports no longer show the raw message with every tool call.

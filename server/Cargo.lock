@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "omp-desk-server"
-version = "0.7.9"
+version = "0.7.10"
 dependencies = [
  "axum",
  "base64",
