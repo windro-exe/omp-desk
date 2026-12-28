@@ -298,6 +298,10 @@ test('steps gather over messages, up to what is said', async () => {
 	const parts = partsOf([call('read', 'a'), call('bash', 't', true), call('read', 'b'), call('bash', 't'), call('bash', 't')])
 	assert.deepEqual(parts.map(p => [p.name, more(p), p.failed]), [['read', 'and 1 more', false], ['bash', '', true], ['bash', '2 times', false]])
 	assert.equal(more(parts[0], 2), 'and 3 more')
+	// A todo update that missed is named only while no later one has put the list right.
+	const names = (...on: string[]) => partsOf(on.map(o => call('todo', o))).map(p => p.on.join(', '))
+	assert.deepEqual(names('init', 'list not changed', 'done a'), ['init, done a'])
+	assert.deepEqual(names('init', 'list not changed'), ['init', 'list not changed'])
 })
 
 test('the margin lands where it is let go or flicked to, and notes in a row stand together', async () => {

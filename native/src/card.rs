@@ -585,8 +585,14 @@ const QUIET: [&str; 12] = ["vibe_wait", "vibe_kill", "vibe_list", "read", "grep"
 pub fn took(run: Option<&ToolRun>) -> f64 {
     run.map_or(0.0, |r| r.result["details"]["wallTimeMs"].as_f64().unwrap_or_else(|| r.started.zip(r.ended).map_or(0.0, |(a, b)| b - a)))
 }
-pub fn failed(run: Option<&ToolRun>) -> bool {
-    run.is_some_and(|r| r.state == Step::Error || r.result["details"]["exitCode"].as_i64().is_some_and(|c| c != 0))
+/// What stands where a failed todo update is named.
+pub const UNCHANGED: &str = "list not changed";
+/// A todo call that did not go through: the model's slip, mostly put right by its next call, so it is told quietly.
+pub fn missed(name: &str, run: Option<&ToolRun>) -> bool {
+    name == "todo" && run.is_some_and(|r| r.state == Step::Error)
+}
+pub fn failed(name: &str, run: Option<&ToolRun>) -> bool {
+    !missed(name, run) && run.is_some_and(|r| r.state == Step::Error || r.result["details"]["exitCode"].as_i64().is_some_and(|c| c != 0))
 }
 pub struct Call<'a> {
     pub id: &'a str,
@@ -636,7 +642,7 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, row: Row, w: f32, p
     let state = c.run.map(|r| r.state);
     let going = matches!(state, Some(Step::Running | Step::Waiting)) || state.is_none() && c.live;
     let stopped = state.is_none() && !c.live;
-    let failed = failed(c.run);
+    let (missed, failed) = (missed(c.name, c.run), failed(c.name, c.run));
     let none = Value::Null;
     let d = c.run.map_or(&none, |r| &r.result["details"]);
     let quiet = QUIET.contains(&c.name) || c.name == "task" && c.agents.is_empty() && !going;
@@ -655,9 +661,9 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, row: Row, w: f32, p
         return command(ui, kit, Command { id: c.id, line: &line, text, going, stopped, behind: d["async"]["jobId"].is_string(), failed, code: d["exitCode"].as_i64(), ms, mine: false, open }, w, place);
     }
     let top = ui.cursor().min;
-    let what = d["spawned"]["id"].as_str().unwrap_or(&line);
+    let what = if missed { UNCHANGED } else { d["spawned"]["id"].as_str().unwrap_or(&line) };
     // What the line above says already is not said again.
-    let named = only && (c.name == "bash" || what == short(c.name, &line));
+    let named = only && (c.name == "bash" || missed || what == short(c.name, &line));
     let (_, r) = ui.allocate_space(vec2(w, if named { 0.0 } else { 36.0 }));
     let y = r.center().y;
     let hit = (!only).then(|| press(ui, r.with_min_x(r.min.x + 34.0), c.id, &line));
@@ -687,7 +693,7 @@ pub fn tool(ui: &mut Ui, kit: &mut Kit, c: Call, mode: &str, row: Row, w: f32, p
     let shown = hit.as_ref().filter(|h| h.hovered() || h.has_focus() || open);
     let from = r.max.x - badge_w - if shown.is_some() { 18.0 } else { 0.0 };
     if !named {
-        cut(ui.painter(), pos2(x, y), what, mono(13.0), if lit || open && !only { look.fg } else { look.ink2 }, from - x - 10.0);
+        cut(ui.painter(), pos2(x, y), what, if missed { sans(14.0) } else { mono(13.0) }, if missed { look.ink3 } else if lit || open && !only { look.fg } else { look.ink2 }, from - x - 10.0);
         let mut x = from + 6.0;
         for (t, color) in badge {
             x = ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, t, sans(12.25), color).max.x + 6.0;
@@ -766,6 +772,14 @@ fn body(ui: &mut Ui, kit: &mut Kit, c: &Call, d: &Value, line: &str, failed: boo
     let field = |k: &str| arg(c.args, c.raw, k).unwrap_or_default();
     let files = diffs(d);
     match c.name {
+        // What it tried, then omp's words. Whole and wrapped: both can be long.
+        _ if missed(c.name, c.run) => {
+            for t in [line, strip(&text).trim_end()] {
+                let set = words(ui, kit, say(t, mono(12.6), 20.2, look.ink2, w - 40.0), 40.0);
+                names(ui, kit, &set, place);
+                ui.add_space(8.0);
+            }
+        }
         _ if failed => output(ui, kit, c.id, &text, "", false, look.bad, w, place),
         _ if !files.is_empty() => {
             for (i, (path, diff)) in files.iter().enumerate() {

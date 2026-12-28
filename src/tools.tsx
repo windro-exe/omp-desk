@@ -245,6 +245,11 @@ function Body(p: { call: Call; run?: ToolRun; agents?: any[] }) {
 					</>
 				}
 			>
+				<Match when={missed(p.call.name, p.run)}>
+					{/* What it tried, then omp's words. Whole and wrapped: both can be long. */}
+					<p class="tool-what">{summary(p.call)}</p>
+					<div class="output"><pre class="plain">{strip(text()).trimEnd()}</pre></div>
+				</Match>
 				<Match when={failed()}>
 					<Output text={text()} class="failed" />
 				</Match>
@@ -322,6 +327,11 @@ export function Picture(p: { data: string; mime: string }) {
 	)
 }
 
+/** What stands where a failed todo update is named. */
+export const UNCHANGED = 'list not changed'
+/** A todo call that did not go through: the model's slip, mostly put right by its next call, so it is told quietly. */
+export const missed = (name: string, run?: ToolRun) => name === 'todo' && run?.state === 'error'
+
 const QUIET = /^(vibe_wait|vibe_kill|vibe_list|read|grep|glob|find|ast_grep|lsp|wait|web_search)$/
 /** Whether a tool works on one file, so its line can be taken for a path. */
 export const onFile = (name: string) => /^(read|write|edit|ast_edit)$/.test(name)
@@ -338,7 +348,8 @@ export function ToolCard(p: { within?: boolean; only?: boolean; call: Call; run?
 	// A call with no result is still going only if omp is; otherwise it was cut off.
 	const state = () => p.run?.state ?? (p.live ? 'waiting' : 'stopped')
 	const going = () => state() === 'running' || state() === 'waiting'
-	const failed = () => state() === 'error' || !!p.run?.result?.details?.exitCode
+	const slip = () => missed(p.call.name, p.run)
+	const failed = () => !slip() && (state() === 'error' || !!p.run?.result?.details?.exitCode)
 	const agents = createMemo(() => (p.call.name === 'task' ? Object.values(p.agents ?? {}).filter(a => a.parentToolCallId === p.call.id).sort((a, b) => a.index - b.index) : []))
 	/** omp keeps no record of agents from an earlier run, only the text it told itself. */
 	const raw = () => p.call.name === 'task' && !agents().length && !going()
@@ -351,17 +362,17 @@ export function ToolCard(p: { within?: boolean; only?: boolean; call: Call; run?
 	const enter = (el: Element) => p.live && queueMicrotask(() => el.isConnected && animate(el, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], 480))
 	const toggle = () => (setTouched(!open()), wake(700))
 	const out = () => strip(plain(p.run?.result?.content)).trim()
-	const what = () => p.run?.result?.details?.spawned?.id ?? summary(p.call).split('\n')[0]
+	const what = () => (slip() ? UNCHANGED : p.run?.result?.details?.spawned?.id ?? summary(p.call).split('\n')[0])
 	return (
 		<Show when={p.call.name !== 'bash' || p.within} fallback={
 			<ShellCard ref={enter} command={summary(p.call)} text={plain(p.run?.result?.content)} state={p.run?.result?.details?.async?.jobId ? 'behind' : state()} code={p.run?.result?.details?.exitCode} ms={ms()} open={open()} onOpen={toggle} />
 		}>
 		<section class={['tool', state(), failed() && 'failed', open() && 'open', going() && 'live'].filter(Boolean).join(' ')} ref={el => (enter(el), offer(el, () => [!!out() && copying('Copy output', out()), !p.only && { label: open() ? 'Hide details' : 'Show details', icon: open() ? 'chevron-up' : 'chevron-down', run: toggle }]))}>
-			<Show when={!p.only} fallback={<Show when={p.call.name !== 'bash' && what() !== short(p.call)}><p class="tool-what">{what()}</p></Show>}>
+			<Show when={!p.only} fallback={<Show when={p.call.name !== 'bash' && !slip() && what() !== short(p.call)}><p class="tool-what">{what()}</p></Show>}>
 			<button type="button" class="tool-head" aria-expanded={open()} onClick={toggle}>
 				<Work name={p.call.name} live={going()} failed={failed()} />
 				<b>{title(p.call.name, going())}</b>
-				<span class="what" title={summary(p.call)} data-name={onFile(p.call.name) ? summary(p.call) : undefined}>{what()}</span>
+				<span class="what" classList={{ words: slip() }} title={summary(p.call)} data-name={onFile(p.call.name) ? summary(p.call) : undefined}>{what()}</span>
 				<span class="badge">
 					{badge(p.call, p.run?.result?.details)}
 					<Show when={p.call.name === 'bash' && p.run?.result?.details?.exitCode}>{n => <span class="removed">exit {n()}</span>}</Show>

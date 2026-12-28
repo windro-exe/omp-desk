@@ -7,7 +7,7 @@ import { panel } from './panel'
 import { moon, N } from './Start'
 import { act, busy, tierOf, toggleVibe, type View, wide } from './store'
 import { Thought, Work } from './parts'
-import { RUNNING, short, title, Todos } from './tools'
+import { missed, RUNNING, short, title, Todos, UNCHANGED } from './tools'
 import { duration, Icon } from './ui'
 import { Vibe } from './Vibe'
 import { prefs } from './prefs'
@@ -200,11 +200,16 @@ export function onTheWay(items: Item[], i: number, b: number) {
 }
 
 export type Part = { name: string; on: string[]; n: number; failed: boolean }
-/** Each kind of work once, in the order it came. What failed stands for itself. */
+/** A todo update that did not go through. */
+export const slipped = (p: Part) => p.name === 'todo' && p.on[0] === UNCHANGED
+/** Each kind of work once, in the order it came. What failed stands for itself, and so does a todo update that missed. */
 export function partsOf(calls: { name: string; on: string; failed: boolean }[]) {
-	const out: Part[] = []
+	let out: Part[] = []
 	for (const c of calls) {
-		const p = out.find(p => p.name === c.name && p.failed === c.failed)
+		const slip = c.name === 'todo' && c.on === UNCHANGED
+		// A later update that went through put the list right: the line needs no word on the miss before it.
+		if (c.name === 'todo' && !slip) out = out.filter(p => !slipped(p))
+		const p = out.find(p => p.name === c.name && p.failed === c.failed && slipped(p) === slip)
 		if (!p) out.push({ name: c.name, on: [c.on], n: 1, failed: c.failed })
 		else if (p.n++, !p.on.includes(c.on)) p.on.push(c.on)
 	}
@@ -251,7 +256,8 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop, only: ()
 	const said = createMemo(() => {
 		const calls = (now() ? [now()!] : p.list).filter(s => s.block.t === 'tool').map(s => {
 			const c = s.block as Extract<Block, { t: 'tool' }>
-			return { name: c.name, on: short(c), failed: run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode }
+			const slip = missed(c.name, run(s))
+			return { name: c.name, on: slip ? UNCHANGED : short(c), failed: !slip && (run(s)?.state === 'error' || !!run(s)?.result?.details?.exitCode) }
 		})
 		// Thinking is only named when there was nothing else. Opened, its words stand below.
 		const first = () => (open() || peek() ? '' : !now() ? words(p.list[0]).split('\n')[0].slice(0, 160) : prefs.thinking === 'closed' ? '' : newest(words(now()!)))
@@ -275,7 +281,7 @@ export function Steps(p: { list: Stop[]; v: View; card: (s: () => Stop, only: ()
 		<section class="work-box" classList={{ open: open() || peek() }}>
 			<button type="button" class="work-line" aria-expanded={open() || peek()} onClick={() => setSet(!(open() || peek()))}>
 				<Index each={shown()}>{x => (
-					<span class="work-part" classList={{ bad: x().part.failed, quiet: x().part.name === 'thought' }}>
+					<span class="work-part" classList={{ bad: x().part.failed, quiet: x().part.name === 'thought' || slipped(x().part) }}>
 						<Work name={x().part.name} live={!!now()} failed={x().part.failed} />
 						{x().part.name === 'thought' ? (now() ? 'Thinking' : 'Thought') : title(x().part.name, !!now())}
 						<b>{x().part.on[0]}</b>

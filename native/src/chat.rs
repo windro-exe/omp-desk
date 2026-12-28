@@ -210,6 +210,10 @@ struct Part {
     failed: bool,
 }
 impl Part {
+    /// A todo update that did not go through.
+    fn slip(&self) -> bool {
+        self.name == "todo" && self.on[0] == card::UNCHANGED
+    }
     fn more(&self, rest: usize) -> String {
         match self.on.len() - 1 + rest {
             0 if self.n > 1 => format!("{} times", self.n),
@@ -218,11 +222,16 @@ impl Part {
         }
     }
 }
-/// Each kind of work once, in the order it came. What failed stands for itself.
+/// Each kind of work once, in the order it came. What failed stands for itself, and so does a todo update that missed.
 fn parts(calls: impl Iterator<Item = (String, String, bool)>) -> Vec<Part> {
     let mut out: Vec<Part> = vec![];
     for (name, on, failed) in calls {
-        match out.iter_mut().find(|p| p.name == name && p.failed == failed) {
+        let slip = name == "todo" && on == card::UNCHANGED;
+        // A later update that went through put the list right: the line needs no word on the miss before it.
+        if name == "todo" && !slip {
+            out.retain(|p| !p.slip());
+        }
+        match out.iter_mut().find(|p| p.name == name && p.failed == failed && p.slip() == slip) {
             Some(p) => {
                 p.n += 1;
                 if !p.on.contains(&on) {
@@ -300,7 +309,8 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, lead: (usize, usize), list: &[(us
         _ => { let (blocks, live) = t.blocks(s.0); live && s.1 + 1 == blocks.len() }
     };
     let call = |s: (usize, usize)| if let Block::Tool { name, args, raw, .. } = block(s) {
-        Some((name.clone(), card::short(name, &card::summary(name, args, raw)), card::failed(run(s))))
+        let on = if card::missed(name, run(s)) { card::UNCHANGED.into() } else { card::short(name, &card::summary(name, args, raw)) };
+        Some((name.clone(), on, card::failed(name, run(s))))
     } else { None };
     let now = list.iter().rfind(|s| going(s)).copied();
     let thought = |s: (usize, usize)| if let Block::Thinking(x) = block(s) { x.replace("**", "") } else { String::new() };
@@ -377,7 +387,7 @@ fn steps(ui: &mut Ui, kit: &mut Kit, t: &Talk, lead: (usize, usize), list: &[(us
         x = ui.painter().text(pos2(x + 23.0, y), Align2::LEFT_CENTER, word(p), sans(FONT), ink).max.x + 7.0;
         let tail = size(ui, &more) + if p.failed { size(ui, "failed") } else { 0.0 };
         let wide = if said.len() == 1 { end - x - tail } else { 280.0 };
-        let quiet = p.name == "thought";
+        let quiet = p.name == "thought" || p.slip();
         if !p.on[0].is_empty() {
             x = cut(ui.painter(), pos2(x, y), &p.on[0], sans(FONT), if p.failed { look.bad } else if quiet { look.ink3 } else { look.fg }, wide).max.x + 7.0;
         }
@@ -1512,6 +1522,15 @@ mod tests {
         let p = parts([call("read", "a.rs", false), call("bash", "npm test", true), call("read", "b.rs", false), call("bash", "npm test", false), call("bash", "npm test", false)].into_iter());
         assert_eq!(p.iter().map(|p| (p.name.as_str(), p.more(0), p.failed)).collect::<Vec<_>>(), [("read", "and 1 more".into(), false), ("bash", String::new(), true), ("bash", "2 times".into(), false)]);
         assert_eq!(p[0].more(2), "and 3 more");
+    }
+    #[test]
+    fn a_todo_update_that_missed_is_told_quietly() {
+        let run = crate::convo::ToolRun { state: Step::Error, ..Default::default() };
+        assert!(card::missed("todo", Some(&run)) && !card::failed("todo", Some(&run)) && card::failed("bash", Some(&run)) && !card::missed("bash", Some(&run)));
+        let line = |calls: &[&str]| parts(calls.iter().map(|on| ("todo".to_string(), on.to_string(), false))).into_iter().map(|p| (p.on.join(", "), p.n)).collect::<Vec<_>>();
+        // A later update put it right: not named. Nothing did: it stands for itself and says so.
+        assert_eq!(line(&["init", card::UNCHANGED, "done a"]), [("init, done a".to_string(), 2)]);
+        assert_eq!(line(&["init", card::UNCHANGED]), [("init".to_string(), 1), (card::UNCHANGED.to_string(), 1)]);
     }
     #[test]
     fn a_line_shows_the_sentence_a_thought_has_got_to() {
