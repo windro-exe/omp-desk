@@ -105,10 +105,11 @@ fn repo(path: &str) -> Option<String> {
 fn understand(typed: &str, markets: &[String]) -> Result<What, String> {
     let unsure = || format!("“{}” is no package, repository or folder.", typed.trim());
     let whole = typed.trim().trim_matches(['"', '\'', '`']);
-    if Path::new(whole).is_absolute() {
+    const LEAD: [&str; 20] = ["$", ">", "omp", "pi", "claude", "npm", "npx", "bun", "pnpm", "yarn", "plugin", "/plugin", "/plugins", "marketplace", "/marketplace", "install", "i", "add", "-g", "--global"];
+    // On Linux "/plugin install x" looks like a folder too.
+    if Path::new(whole).is_absolute() && !whole.split_whitespace().next().is_some_and(|w| LEAD.contains(&w)) {
         return if Path::new(whole).is_dir() { Ok(What::Folder(whole.into())) } else { Err("There is no such folder.".into()) };
     }
-    const LEAD: [&str; 20] = ["$", ">", "omp", "pi", "claude", "npm", "npx", "bun", "pnpm", "yarn", "plugin", "/plugin", "/plugins", "marketplace", "/marketplace", "install", "i", "add", "-g", "--global"];
     let words: Vec<&str> = whole.split_whitespace().collect();
     let at = if words.len() > 1 { words.iter().position(|w| !LEAD.contains(w)).ok_or_else(unsure)? } else { 0 };
     let t = words.get(at).ok_or_else(unsure)?.trim_matches(['"', '\'', '`']);
