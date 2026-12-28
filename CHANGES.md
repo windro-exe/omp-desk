@@ -2,6 +2,13 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.6 (28 December 2026)
+
+- omp's commands open as views with their buttons, on the computer and the phone: /mcp, /ssh, /session, /jobs, /tools, /dirs, /memory, /modelpreset, /sampling, /security and /changelog. Add, test, switch and remove MCP servers, stop background jobs, rename a session. What removes or deletes asks a second time.
+- Typing /model, /context, /usage, /todo, /advisor and the like opens the screen the app has for it. With more words behind it, a command still goes to omp and the answer stands in the chat.
+- What a command prints keeps its lines. More than 40 of them start folded.
+- Lists in a worker's report keep their shape on the phone.
+
 ## 0.7.5 (27 December 2026)
 
 - The arrow beside a project folds all of it, a session that is open too. One that waits for your answer stays on top. A new session opens its project again.
