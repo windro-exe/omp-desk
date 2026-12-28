@@ -1,5 +1,5 @@
 //! Owns the omp processes and answers the interface's requests.
-use crate::{link, log, notes, open, plugins, services, sessions, shell};
+use crate::{link, log, notes, open, plugins, services, sessions, shell, shop};
 use axum::{
     Router,
     extract::{
@@ -55,6 +55,10 @@ struct Tab {
     /// How its last answer ended, when that was not the usual way: with an error, or stopped by you.
     cut: Option<Result<(), String>>,
     title: Option<String>,
+    /// A restart would drop plan mode without a word.
+    plan: bool,
+    /// Started before the plugins changed.
+    old: bool,
     /// When it set to work, and the start of what it said last.
     began: Option<std::time::Instant>,
     said: String,
@@ -271,6 +275,14 @@ pub fn omp_at() -> Option<PathBuf> {
 }
 fn omp() -> PathBuf {
     omp_at().unwrap_or_else(|| "omp".into())
+}
+
+/// Whether omp has something open that ends with it: vibe mode and its workers, or a mode, a run or a plan that
+/// desk.ts tells of. The name it gave the session, and a run that is over, are no reason to wait.
+fn holds(chrome: &BTreeMap<String, Value>) -> bool {
+    let of = |key: &str| chrome.get(&format!("s:\"{key}\"")).and_then(|f| f["statusText"].as_str()).unwrap_or_default();
+    let desk: Value = serde_json::from_str(of("desk")).unwrap_or_default();
+    !of("vibe-mode").is_empty() || desk.as_object().into_iter().flatten().any(|(k, v)| k != "named" && v["end"].is_null())
 }
 
 /// A session as the log calls it: the end of its number tells it from the others of a day.
@@ -635,9 +647,10 @@ impl Host {
         }
         match path {
             _ if service => c.arg("--no-session"),
-            Some(path) => c.args(["--resume", path]),
+            // One without a message has no file yet, and omp does not start on a file that is not there.
+            Some(path) if Path::new(path).is_file() => c.args(["--resume", path]),
             // A named session is always a new one, even when omp is set to resume the last by itself.
-            None => c.args(["--session-id", &new_session_id()]),
+            _ => c.args(["--session-id", &new_session_id()]),
         };
         #[cfg(target_os = "linux")]
         {
@@ -692,6 +705,8 @@ impl Host {
                 back: false,
                 cut: None,
                 title: None,
+                plan: false,
+                old: false,
                 began: None,
                 said: String::new(),
                 asks: Default::default(),
@@ -762,6 +777,46 @@ impl Host {
         Ok(id)
     }
 
+    /// omp reads plugins only as it starts. Sessions at rest are closed, and start again when they are used; the others
+    /// follow once they rest. Returns how many of those there are.
+    async fn renew(self: &Arc<Self>) -> usize {
+        let waits = {
+            let mut tabs = self.tabs.lock().unwrap();
+            let waits = tabs.values().any(|t| t.old);
+            tabs.values_mut().filter(|t| !t.service).for_each(|t| t.old = true);
+            waits
+        };
+        let left = self.close_old().await;
+        if left > 0 && !waits {
+            let host = self.clone();
+            tokio::spawn(async move {
+                while host.close_old().await > 0 {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            });
+        }
+        left
+    }
+    async fn close_old(&self) -> usize {
+        let (done, left) = {
+            let mut tabs = self.tabs.lock().unwrap();
+            let rests = |t: &Tab| t.ready && !t.busy && !t.back && !t.plan && t.asks.is_empty() && !holds(&t.chrome);
+            let ids: Vec<String> = tabs.iter().filter(|(_, t)| t.old && rests(t)).map(|(id, _)| id.clone()).collect();
+            let done: Vec<Tab> = ids.iter().filter_map(|id| tabs.remove(id)).collect();
+            (done, tabs.values().filter(|t| t.old).count())
+        };
+        if !done.is_empty() {
+            let ended: Vec<_> = done.iter().map(|t| t.ended.clone()).collect();
+            drop(done);
+            // It writes its file once more; nobody is told to start the next one before that.
+            for e in ended {
+                let _ = tokio::time::timeout(Duration::from_secs(16), e.notified()).await;
+            }
+            self.announce();
+        }
+        left
+    }
+
     fn on_frame(self: &Arc<Self>, tab: &str, mut frame: Value) {
         let kind = frame["type"].as_str().unwrap_or_default().to_string();
         let id = frame["id"].as_str().unwrap_or_default().to_string();
@@ -827,6 +882,7 @@ impl Host {
                     let path = data["sessionFile"].as_str().map(String::from);
                     let title = data["sessionName"].as_str().map(String::from);
                     let busy = data["isStreaming"] == true || data["isSettled"] == false;
+                    t.plan = data["planModeEnabled"] == true;
                     changed = !t.ready || t.path != path || t.title != title || t.busy != busy;
                     (t.ready, t.path, t.title, t.busy) = (true, path, title, busy);
                 }
@@ -1166,6 +1222,15 @@ impl Host {
                 blocking(move || Ok(plugins::describe(list))).await?
             }
             "plugin-settings" => plugins::hide_secrets(json(self.manage("plugin", req, &["config", "list", s("name")?, "--json"]).await?)?),
+            "shop" => {
+                let q = s("q")?.trim().to_string();
+                blocking(move || Ok(shop::search(&q))).await?
+            }
+            "shop-about" => {
+                let what = s("what")?.to_string();
+                blocking(move || shop::about(&what)).await?
+            }
+            "renew" => json!(self.renew().await),
             "plugin" | "skill" => {
                 let args: Vec<&str> = req["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                 json!(self.manage(op, req, &args).await?)
@@ -1520,6 +1585,23 @@ mod tests {
         assert_eq!(origin("http://10.0.0.2:8080").unwrap(), "http://10.0.0.2:8080");
         for bad in ["", "ftp://a.b", "javascript:alert(1)", "https://me:pw@a.b", "https://a.b/path", "https://a.b/#k=x", "two words"] {
             assert!(origin(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_named_session_is_free_and_a_mode_is_not() {
+        let with = |key: &str, text: &str| BTreeMap::from([(format!("s:\"{key}\""), json!({ "statusText": text }))]);
+        for (key, text, want) in [
+            ("desk", r#"{"named":"Fix it"}"#, false),
+            ("desk", r#"{"named":"Fix it","clean":{"lines":[],"end":"success"}}"#, false),
+            ("desk", r#"{"clean":{"lines":[]}}"#, true),
+            ("desk", r#"{"named":"Fix it","precise":true}"#, true),
+            ("desk", r#"{"schedule":[{"id":1}]}"#, true),
+            ("vibe-mode", "on", true),
+            ("vibe-mode", "", false),
+            ("other", "on", false),
+        ] {
+            assert_eq!(holds(&with(key, text)), want, "{key} {text}");
         }
     }
 

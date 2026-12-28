@@ -26,6 +26,8 @@ mod services;
 #[allow(dead_code)]
 mod sessions;
 mod shell;
+#[path = "../../src-tauri/src/shop.rs"]
+mod shop;
 
 use serde_json::{Value, json};
 use std::{

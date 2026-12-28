@@ -38,6 +38,8 @@ mod settings;
 #[cfg(windows)]
 mod setup;
 mod shell;
+#[path = "../../src-tauri/src/shop.rs"]
+mod shop;
 mod side;
 mod spot;
 mod start;

@@ -3,7 +3,7 @@ import { createResource, createSignal, For, Show } from 'solid-js'
 import { Island } from './line'
 import { setOverlay } from './panel'
 import { reveal } from './Names'
-import { act, ask, isDesktop, setEditorText, state, toast, view, wide } from './store'
+import { act, ask, isDesktop, renew, setEditorText, state, toast, view, wide } from './store'
 import { compact, Dialog, IconButton, Long, rank } from './ui'
 
 type Skill = { name: string; description?: string; baseDir: string; source: string; hide?: boolean }
@@ -33,14 +33,16 @@ export function Skills(p: { q: string }) {
 		setFound({ q, hits: JSON.parse(await omp('search', q, '--json')).hits })
 	})
 	const change = (done: string, ...args: string[]) => run(async () => {
+		let later = ''
 		try {
 			await omp(...args)
+			later = await renew().catch(() => '')
 		} catch (e: any) {
 			// omp wants a yes before it takes a skill that brings programs along.
 			if (/--yes|scripts?/i.test(e.message) && !scripts()) return void setScripts(true)
 			throw e
 		}
-		toast(done, 'info')
+		toast(done + later, 'info')
 		setOpen()
 		await refetch()
 	})

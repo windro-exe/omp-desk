@@ -218,23 +218,83 @@ async fn omp(h: &Hand, op: &str, cwd: &Value, args: &[String]) -> Result<String,
 struct Doing {
     /// What is being changed; one thing at a time, since omp keeps all of this in shared files.
     busy: String,
-    changed: bool,
     checks: Option<Value>,
     /// The registry's answer, and to which words.
     found: Option<(String, Vec<Value>)>,
     /// A skill brings programs: it wants a second yes.
     scripts: bool,
     shut: bool,
-    done: bool,
+    /// What was asked for is in; a marketplace opens then.
+    done: Option<String>,
 }
 #[derive(Default)]
 pub struct Plugs {
     find: String,
+    /// The open sites are asked once the typing pauses.
+    asked: (String, f64, String),
+    /// The part of the store that is open on its own: `own`, `omp`, `pi`, `market`, or `@` and a marketplace.
+    from: String,
+    many: usize,
     open: String,
     removing: String,
     source: String,
     edits: HashMap<String, String>,
     doing: Arc<Mutex<Doing>>,
+}
+/// omp reads plugins as it starts. The session on show is back at once, others when they are used. Says what is still to come.
+async fn renew(h: &Hand) -> &'static str {
+    let open = h.with(|d| d.now().filter(|v| v.tab.is_some()).map(|v| v.id.clone()));
+    let left = h.ask("renew", json!({})).await.ok().and_then(|n| n.as_u64()).unwrap_or(0);
+    if let Some(id) = open {
+        let (h, id) = (h.clone(), id);
+        h.clone().run(async move {
+            // The word that it closed comes a moment later.
+            for _ in 0..40 {
+                if h.with(|d| d.view(&id).is_some_and(|v| v.tab.is_none())) {
+                    return h.ensure(&id).await;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Ok(())
+        });
+    }
+    if left > 0 { " Sessions at work or in a mode get it when they are done." } else { "" }
+}
+/// What something brings, kind by kind.
+fn adds(ui: &mut Ui, kit: &Kit, parts: &Value, w: f32) {
+    let look = kit.look;
+    let names = |v: &Value, lead: &str| list(v).filter_map(|x| x.as_str().map(|x| format!("{lead}{x}"))).collect::<Vec<_>>();
+    let desk: Vec<String> = ["switches", "buttons", "panels"].iter().flat_map(|k| list(&parts["desk"][*k])).map(|x| line(&x["name"], 40)).collect();
+    for (icon, label, tags) in [("book-open", "Skills", names(&parts["skills"], "")), ("command", "Commands", names(&parts["commands"], "/")), ("bot", "Agents", names(&parts["agents"], "")), ("plug", "MCP servers", names(&parts["servers"], "")), ("panel-left", "In this app", desk), ("puzzle", "Plugins", names(&parts["plugins"], ""))] {
+        if tags.is_empty() {
+            continue;
+        }
+        let top = ui.cursor().min + vec2(0.0, 8.0);
+        art::icon(ui.painter(), icon, top + vec2(7.0, 11.0), 14.0, look.ink3);
+        ui.painter().text(top + vec2(22.0, 11.0), Align2::LEFT_CENTER, label, sans(14.0), look.ink3);
+        let (mut x, mut y) = (142.0, 0.0);
+        let more = tags.len().saturating_sub(40);
+        for t in tags.iter().take(40).cloned().chain((more > 0).then(|| format!("{more} more"))) {
+            let tw = (wide(ui.painter(), &t, mono(12.25)) + 14.0).min(w - 142.0);
+            if x + tw > w {
+                (x, y) = (142.0, y + 27.0);
+            }
+            let q = Rect::from_min_size(top + vec2(x, y), vec2(tw, 21.0));
+            ui.painter().rect_filled(q, 6.0, look.wash);
+            cut(ui.painter(), q.left_center() + vec2(7.0, 0.0), &t, mono(12.25), look.ink2, tw - 13.0);
+            x += tw + 6.0;
+        }
+        ui.allocate_space(vec2(w, y + 29.0));
+    }
+    for (icon, label, on, text) in [("puzzle", "Extension", parts["extensions"].as_u64().is_some_and(|n| n > 0), "Runs inside omp, and can add commands, tools and status."), ("zap", "Hooks", parts["hooks"] == true, "Runs its own commands at certain moments.")] {
+        if on {
+            let top = ui.cursor().min + vec2(0.0, 8.0);
+            art::icon(ui.painter(), icon, top + vec2(7.0, 11.0), 14.0, look.ink3);
+            ui.painter().text(top + vec2(22.0, 11.0), Align2::LEFT_CENTER, label, sans(14.0), look.ink3);
+            ui.add_space(8.0);
+            words(ui, kit, say(text, sans(14.0), 21.0, look.ink2, w - 142.0), 142.0);
+        }
+    }
 }
 struct Card<'a> {
     name: &'a str,
@@ -307,6 +367,9 @@ fn emblem(ui: &mut Ui, kit: &mut Kit, name: &str, small: &str, text: &str, busy:
     }
     ui.add_space(20.0);
 }
+fn arrow_back(ui: &Ui, at: Pos2, color: Color32) {
+    ui.painter().add(Shape::line(vec![at + vec2(2.5, -4.5), at + vec2(-2.0, 0.0), at + vec2(2.5, 4.5)], Stroke::new(1.5, color)));
+}
 fn setting(ui: &mut Ui, kit: &Kit, name: &str, text: &str, w: f32, right: f32) -> Rect {
     let look = kit.look;
     let g = (!text.is_empty()).then(|| pretty(ui.painter(), text, sans(12.25), 17.8, look.ink3, w - right - 24.0));
@@ -333,21 +396,21 @@ impl Plugs {
         let (h, known, doing, cwd, said) = (kit.hand.clone(), kit.kept.known.clone(), self.doing.clone(), cwd.clone(), said.to_string());
         kit.hand.run(async move {
             let r = omp(&h, "plugin", &cwd, &args).await;
+            let later = if r.is_ok() && args[0] != "marketplace" { renew(&h).await } else { "" };
             let all = h.ask("plugins", json!({ "cwd": cwd })).await;
             {
                 let mut k = known.lock().unwrap();
-                k.iter_mut().filter(|k| k.0.starts_with("plugin")).for_each(|k| k.1.stale());
+                k.iter_mut().filter(|k| k.0.starts_with("plugin") || k.0.starts_with("shop-about")).for_each(|k| k.1.stale());
                 k.entry(format!("plugins {}", json!({ "cwd": cwd }))).or_default().value = Some(all.map(Arc::new));
             }
             {
                 let mut g = doing.lock().unwrap();
                 g.busy.clear();
                 if r.is_ok() {
-                    g.changed |= args[0] != "marketplace";
                     then(&mut g);
                 }
             }
-            h.with(|d| if r.is_ok() && !said.is_empty() { d.toast(said, Level::Info) });
+            h.with(|d| if r.is_ok() && (!said.is_empty() || !later.is_empty()) { d.toast(format!("{said}{}{later}", if said.is_empty() || later.is_empty() { "" } else { "." }).trim().to_string(), Level::Info) });
             r.map(drop)
         });
     }
@@ -361,16 +424,21 @@ impl Plugs {
         let all = told.as_ref().and_then(|t| t.as_ref().ok()).cloned().unwrap_or_default();
         let mine = installed(&all);
         let offers: Vec<(String, &str, &Value)> = list(&all["sources"]).flat_map(|m| list(&m["plugins"]).map(move |p| (format!("{}@{}", s(p, "name"), s(m, "name")), s(m, "name"), p))).collect();
-        let (busy, changed) = {
+        let busy = {
             let mut g = self.doing.lock().unwrap();
             if std::mem::take(&mut g.shut) {
                 self.open.clear();
             }
-            if std::mem::take(&mut g.done) {
+            if let Some(market) = g.done.take() {
                 self.source.clear();
-                kit.kept.shelf = "installed";
+                self.open.clear();
+                if !market.is_empty() {
+                    (self.from, kit.kept.shelf) = (market, "browse");
+                } else if kit.kept.shelf == "sources" {
+                    kit.kept.shelf = "installed";
+                }
             }
-            (g.busy.clone(), g.changed)
+            g.busy.clone()
         };
 
         let pad = (r.width() * 0.045).clamp(18.0, 64.0);
@@ -388,10 +456,11 @@ impl Plugs {
         if let Some(i) = pick(ui, kit, pos2(left, y), "Show", &names, TABS.iter().position(|t| *t == shelf)) {
             kit.kept.shelf = TABS[i];
             self.find.clear();
+            self.from.clear();
         }
         if shelf != "sources" {
             let f = if below { Rect::from_min_size(pos2(x, y + 32.0), vec2(w.min(420.0), 42.0)) } else { Rect::from_min_max(pos2((left + 28.0).max(x + w - 420.0), y - 21.0), pos2(x + w, y + 21.0)) };
-            let hint = match shelf { "browse" => format!("Search {} plugins", offers.len()), "skills" => "Search skills".into(), _ => "Search installed".into() };
+            let hint = match shelf { "browse" => format!("Search {}", self.from.strip_prefix('@').unwrap_or("every plugin")), "skills" => "Search skills".into(), _ => "Search installed".into() };
             search(ui, kit, f, Id::unique("search plugins"), &mut self.find, &hint);
         }
         let area = Rect::from_min_max(pos2(x - 14.0, y + if below { 88.0 } else { 44.0 }), pos2(x + w + 20.0, r.max.y));
@@ -402,45 +471,19 @@ impl Plugs {
             let mut c = ui.new_child(UiBuilder::new().id_salt("in").max_rect(Rect::from_min_size(from, vec2(w, 90_000.0))));
             let ui_all = ui;
             let ui = &mut c;
-            if changed {
-                let (_, r) = ui.allocate_space(vec2(w, 56.0));
-                let e = ui.painter().text(pos2(r.min.x, r.min.y + 18.0), Align2::LEFT_CENTER, "Sessions already open keep the old plugins.", sans(14.0), look.ink2).max.x;
-                if let Some(v) = d.now().filter(|v| v.tab.is_some() && !v.busy())
-                    && pill(ui, kit, pos2(e + 16.0, r.min.y), "Restart this session", false, false).clicked()
-                {
-                    let (h, id) = (kit.hand.clone(), v.id.clone());
-                    self.doing.lock().unwrap().changed = false;
-                    kit.kept.go = Some("");
-                    kit.hand.run(async move { h.restart(&id).await });
-                }
-            }
             let empty = |ui: &mut Ui, kit: &Kit, t: &str| drop(words(ui, kit, say(t, sans(14.0), 21.0, look.ink3, w), 0.0));
             match (shelf, &told) {
                 ("skills", _) => self.skills(ui, kit, &cwd, w),
                 (_, Some(Err(e))) => empty(ui, kit, e),
                 (_, None) => empty(ui, kit, "Reading your plugins…"),
                 ("browse", _) => {
-                    let found = rank(&offers, &self.find, |p| format!("{} {} {}", s(p.2, "name"), s(p.2, "category"), s(p.2, "description")));
-                    if found.is_empty() {
-                        empty(ui, kit, if offers.is_empty() { "No marketplace added yet. Add one under “Add your own”." } else { "No plugin matches." });
-                    }
-                    let l: Vec<Card> = found.iter().take(60).map(|p| {
-                        let have = mine.iter().any(|m| m.id == p.0);
-                        Card { name: s(p.2, "name"), text: s(p.2, "description"), on: have, note: if have { "Installed".into() } else { String::new() }, busy: busy == p.0 }
-                    }).collect();
-                    if let Some(i) = cards(ui, kit, &l, w) {
-                        self.open = found[i].0.clone();
-                        self.removing.clear();
-                    }
-                    if found.len() > 60 {
-                        empty(ui, kit, &format!("{} more. Search to narrow the list.", found.len() - 60));
-                    }
+                    self.browse(ui, kit, d, &cwd, &all, &offers, &mine, &busy, w);
                 }
                 ("sources", _) => self.sources(ui, kit, d, &cwd, &all, &busy, w),
                 _ => {
                     let shown = rank(&mine, &self.find, |p| format!("{} {} {}", p.name, p.id, p.text));
                     if shown.is_empty() {
-                        empty(ui, kit, if self.find.is_empty() { "Nothing installed yet. Browse has the marketplaces you added." } else { "No plugin matches." });
+                        empty(ui, kit, if self.find.is_empty() { "Nothing installed yet. Browse has plenty to choose from." } else { "No plugin matches." });
                     }
                     let l: Vec<Card> = shown.iter().map(|p| Card { name: &p.name, text: if p.text.is_empty() { &p.id } else { &p.text }, on: p.on, note: if p.on { String::new() } else { "Off".into() }, busy: busy == p.id }).collect();
                     if let Some(i) = cards(ui, kit, &l, w) {
@@ -460,23 +503,185 @@ impl Plugs {
             return;
         }
         let id = self.open.clone();
-        let shut = if let Some(p) = mine.iter().find(|p| p.id == id) {
+        let shut = if let Some(p) = mine.iter().find(|p| p.id == id || id.strip_prefix("npm:") == Some(&p.id)) {
             sheet(ui, kit, "plugin", 600.0, |ui, kit, w| self.one(ui, kit, d, &cwd, p, &busy, w))
-        } else if let Some((_, from, o)) = offers.iter().find(|o| o.0 == id) {
-            sheet(ui, kit, "plugin", 600.0, |ui, kit, w| {
-                let small = [s(o, "category"), from].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" from ");
-                emblem(ui, kit, s(o, "name"), &small, s(o, "description"), busy == id, false, w);
-                let (_, r) = ui.allocate_space(vec2(w, 36.0));
-                if pill(ui, kit, r.min, if busy == id { "Installing…" } else { "Install" }, true, false).clicked() {
-                    self.run(kit, &cwd, &id, vec!["install".into(), id.clone()], &format!("{} is installed", s(o, "name")), |_| {});
-                }
-            })
         } else {
-            true
+            let card = offers.iter().find(|o| o.0 == id).map(|o| o.2.clone());
+            sheet(ui, kit, "plugin", 600.0, |ui, kit, w| self.look(ui, kit, &cwd, &all, card, &busy, w))
         };
         if shut {
             self.open.clear();
             self.edits.clear();
+        }
+    }
+
+    /// The store: what your marketplaces have, then what is open to everyone.
+    #[allow(clippy::too_many_arguments)]
+    fn browse(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, cwd: &Value, all: &Value, offers: &[(String, &str, &Value)], mine: &[Plugin], busy: &str, w: f32) {
+        let look = kit.look;
+        let q = self.find.trim().to_string();
+        if self.asked.0 != q {
+            (self.asked.0, self.asked.1, self.many) = (q.clone(), kit.now, 60);
+        }
+        if q.is_empty() || kit.now - self.asked.1 > 0.5 {
+            self.asked.2 = q.clone();
+        } else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(520));
+        }
+        let market = self.from.strip_prefix('@').map(String::from);
+        let told = if market.is_some() { None } else { kit.get("shop", json!({ "q": self.asked.2 }), 1800) };
+        let told_ok = told.as_ref().and_then(|t| t.as_ref().ok()).cloned().unwrap_or_default();
+        let own: Vec<_> = offers.iter().filter(|o| market.as_deref().is_none_or(|m| m == o.1)).cloned().collect();
+        let own = rank(&own, &self.find, |p| format!("{} {} {}", s(p.2, "name"), s(p.2, "category"), s(p.2, "description")));
+        let have = |id: &str| mine.iter().any(|m| m.id == id || id.strip_prefix("npm:") == Some(&m.id));
+        let added = |id: &str| id.strip_prefix("github:").is_some_and(|r| list(&all["sources"]).any(|m| s(m, "from").trim_end_matches(".git").to_lowercase().ends_with(&r.to_lowercase())));
+        let empty = |ui: &mut Ui, kit: &Kit, t: &str| drop(words(ui, kit, say(t, sans(14.0), 21.0, look.ink3, w), 0.0));
+
+        let titles = [("own", "Your marketplaces"), ("omp", "Made for omp"), ("pi", "Made for Pi"), ("market", "More marketplaces")];
+        if !self.from.is_empty() {
+            let (_, r) = ui.allocate_space(vec2(w, 52.0));
+            let y = r.min.y + 18.0;
+            let name = market.clone().unwrap_or_else(|| titles.iter().find(|t| t.0 == self.from).map_or("", |t| t.1).into());
+            let back = link(ui, kit, pos2(r.min.x + 14.0, y), "All", look.ink2);
+            arrow_back(ui, pos2(r.min.x + 3.0, y), look.ink2);
+            let x = r.min.x + 52.0;
+            let e = ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, &name, bold(18.0), look.fg).max.x;
+            if let Some(m) = &market {
+                let src = list(&all["sources"]).find(|x| s(x, "name") == m);
+                let from = src.map_or(String::new(), |m| d.short(s(m, "from")));
+                cut(ui.painter(), pos2(e + 14.0, y + 1.0), &format!("{} plugins, {from}", src.map_or(0, |m| list(&m["plugins"]).count())), sans(14.0), look.ink3, r.max.x - e - 130.0);
+                if pill(ui, kit, pos2(r.max.x - wide(ui.painter(), "Refresh", mid(14.0)) - 32.0, r.min.y), if busy == m { "…" } else { "Refresh" }, false, false).clicked() {
+                    self.run(kit, cwd, m, vec!["marketplace".into(), "update".into(), m.clone()], "List refreshed", |_| {});
+                }
+            }
+            if back.clicked() {
+                self.from.clear();
+                self.many = 60;
+                return;
+            }
+        }
+        let mut any = false;
+        for (kind, title) in titles {
+            let here = self.from == kind || (kind == "own" && market.is_some());
+            if !self.from.is_empty() && !here {
+                continue;
+            }
+            let l: Vec<(String, Card)> = if kind == "own" {
+                own.iter().map(|p| (p.0.clone(), Card { name: s(p.2, "name"), text: s(p.2, "description"), on: true, note: if have(&p.0) { "Installed".into() } else if market.is_none() { p.1.into() } else { s(p.2, "category").into() }, busy: busy == p.0 })).collect()
+            } else {
+                list(&told_ok["hits"]).filter(|h| h["kind"] == kind).map(|h| {
+                    let (id, n) = (s(h, "id"), compact(h["count"].as_f64().unwrap_or(0.0)));
+                    (id.to_string(), Card { name: s(h, "name"), text: s(h, "text"), on: true, note: if have(id) { "Installed".into() } else if added(id) { "Added".into() } else if kind == "market" { format!("{n} stars") } else { format!("{n} a week") }, busy: busy == id })
+                }).collect()
+            };
+            if l.is_empty() {
+                continue;
+            }
+            any = true;
+            let few = if here { self.many.max(60) } else { ((((w + 36.0) / 230.0) as usize).max(1) * 2).min(8) };
+            if !here {
+                let (_, r) = ui.allocate_space(vec2(w, 34.0));
+                let e = ui.painter().text(pos2(r.min.x, r.min.y + 11.0), Align2::LEFT_CENTER, title, bold(16.0), look.fg).max.x;
+                if l.len() > few && link(ui, kit, pos2(e + 14.0, r.min.y + 12.0), &format!("See all {}", l.len()), look.accent_text).clicked() {
+                    (self.from, self.many) = (kind.into(), 60);
+                }
+            }
+            let (ids, shown): (Vec<_>, Vec<_>) = l.into_iter().unzip();
+            if let Some(i) = ui.push_id(kind, |ui| cards(ui, kit, &shown[..shown.len().min(few)], w)).inner {
+                self.open = ids[i].clone();
+                self.removing.clear();
+            }
+            if here && shown.len() > few {
+                let (_, r) = ui.allocate_space(vec2(w, 36.0));
+                if pill(ui, kit, r.min, &format!("Show more, {} left", shown.len() - few), false, false).clicked() {
+                    self.many = few + 60;
+                }
+            }
+            ui.add_space(24.0);
+        }
+        if market.is_none() && self.from != "own" {
+            match &told {
+                None => empty(ui, kit, "Looking on npm and GitHub…"),
+                Some(Err(e)) => empty(ui, kit, e),
+                Some(Ok(t)) => list(&t["missed"]).filter_map(Value::as_str).for_each(|e| empty(ui, kit, e)),
+            }
+        }
+        if !any && (told.is_some() || market.is_some() || self.from == "own") {
+            empty(ui, kit, "No plugin matches.");
+        }
+    }
+
+    /// Anything that is not here yet: who made it, what it brings, and the line that installs it.
+    #[allow(clippy::too_many_arguments)]
+    fn look(&mut self, ui: &mut Ui, kit: &mut Kit, cwd: &Value, all: &Value, card: Option<Value>, busy: &str, w: f32) {
+        let look = kit.look;
+        let id = self.open.clone();
+        let told = kit.get("shop-about", json!({ "what": id }), 1800);
+        let a = match &told {
+            Some(Ok(a)) => (**a).clone(),
+            _ => card.unwrap_or_else(|| json!({ "name": id.split_once(':').map_or(&*id, |x| x.1) })),
+        };
+        let small = [s(&a, "version").to_string(), if s(&a, "by").is_empty() { String::new() } else { format!("by {}", s(&a, "by")) }, if s(&a, "from").is_empty() { String::new() } else { format!("from {}", s(&a, "from")) }].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+        emblem(ui, kit, s(&a, "name"), &small, a["text"].as_str().unwrap_or(s(&a, "description")), !busy.is_empty() && busy == id || told.is_none(), false, w);
+        let plain = |ui: &mut Ui, kit: &Kit, t: &str, color| {
+            words(ui, kit, say(t, sans(14.0), 21.0, color, w), 0.0);
+            ui.add_space(12.0);
+        };
+        match &told {
+            None => return plain(ui, kit, "Looking what is in it…", look.ink3),
+            Some(Err(e)) => return plain(ui, kit, e, look.fg),
+            _ => {}
+        }
+        let mut facts = vec![];
+        if let Some(n) = a["stars"].as_f64() { facts.push(format!("{} stars", compact(n))) }
+        if let Some(n) = a["weekly"].as_f64() { facts.push(format!("{} downloads a week", compact(n))) }
+        if a["updated"].is_string() { facts.push(format!("changed {} ago", crate::side::ago(crate::side::when(s(&a, "updated"))).replace("now", "a moment"))) }
+        if a["license"].is_string() && a["license"] != "NOASSERTION" { facts.push(format!("{} licence", s(&a, "license"))) }
+        if !facts.is_empty() {
+            plain(ui, kit, &facts.join(" · "), look.ink3);
+        }
+        let mut parts = if a["parts"].is_object() { a["parts"].clone() } else { json!({}) };
+        parts["extensions"] = a["made"]["extensions"].clone();
+        parts["plugins"] = a["plugins"].clone();
+        adds(ui, kit, &parts, w);
+        ui.add_space(20.0);
+        if a["missed"].is_string() {
+            plain(ui, kit, s(&a, "missed"), look.ink3);
+        }
+        if a["made"]["for"] == "pi" {
+            plain(ui, kit, "Made for Pi. omp reads Pi’s plugins too, but some parts may not work.", look.ink2);
+        }
+        let (_, r) = ui.allocate_space(vec2(w, 40.0));
+        ui.painter().rect_filled(r, 11.0, look.wash);
+        let copy = Rect::from_min_size(pos2(r.max.x - 40.0, r.min.y), Vec2::splat(40.0));
+        cut(ui.painter(), r.left_center() + vec2(14.0, 0.0), s(&a, "line"), mono(12.6), look.fg, w - 66.0);
+        let hit = press(ui, copy, "copy line", "Copy the command");
+        let done = kit.kept.copied.is_some_and(|c| c.0 == hit.id && kit.now - c.1 < 1.6);
+        art::icon(ui.painter(), if done { "check" } else { "copy" }, copy.center(), 15.0, if hit.hovered() || done { look.fg } else { look.ink3 });
+        if hit.clicked() {
+            kit.copy(ui, s(&a, "line").into(), hit.id);
+        }
+        ui.add_space(16.0);
+        plain(ui, kit, "It runs on this computer with your permissions. Install only what you trust.", look.ink3);
+
+        let (_, r) = ui.allocate_space(vec2(w, 36.0));
+        let market = a["args"][0] == "marketplace";
+        let name = a["market"].as_str().unwrap_or(s(&a, "name")).to_string();
+        let there = market && list(&all["sources"]).any(|m| m["name"] == a["market"]);
+        let to = if market { a["market"].as_str().map_or("own".into(), |m| format!("@{m}")) } else { String::new() };
+        let working = !busy.is_empty() && busy == id;
+        let b = pill(ui, kit, r.min, if there { "Browse its plugins" } else if working && market { "Adding…" } else if working { "Installing…" } else if market { "Add and browse" } else { "Install" }, true, false);
+        if b.clicked() {
+            if there {
+                self.doing.lock().unwrap().done = Some(to);
+            } else {
+                let args = list(&a["args"]).filter_map(|x| x.as_str().map(String::from)).collect();
+                self.run(kit, cwd, &id, args, &format!("{name} is {}", if market { "added" } else { "installed" }), |g| g.done = Some(to));
+            }
+        }
+        if a["url"].is_string() && pill(ui, kit, pos2(b.rect.max.x + 6.0, r.min.y), "See its source", false, false).clicked() {
+            let url = s(&a, "url").to_string();
+            kit.hand.run(async move { crate::shell::browse(&url) });
         }
     }
 
@@ -494,34 +699,9 @@ impl Plugs {
         if toggle(ui, kit, r.right_center(), &format!("Use {}", p.name), p.on) {
             self.run(kit, cwd, &p.id, scope(vec![if p.on { "disable" } else { "enable" }.into(), p.id.clone()]), "", |_| {});
         }
-        let names = |v: &Value, lead: &str| list(v).filter_map(|x| x.as_str().map(|x| format!("{lead}{x}"))).collect::<Vec<_>>();
-        let desk: Vec<String> = ["switches", "buttons", "panels"].iter().flat_map(|k| list(&p.parts["desk"][*k])).map(|x| line(&x["name"], 40)).collect();
-        for (icon, label, tags) in [("book-open", "Skills", names(&p.parts["skills"], "")), ("command", "Commands", names(&p.parts["commands"], "/")), ("bot", "Agents", names(&p.parts["agents"], "")), ("plug", "MCP servers", names(&p.parts["servers"], "")), ("panel-left", "In this app", desk)] {
-            if tags.is_empty() {
-                continue;
-            }
-            let top = ui.cursor().min + vec2(0.0, 8.0);
-            art::icon(ui.painter(), icon, top + vec2(7.0, 11.0), 14.0, look.ink3);
-            ui.painter().text(top + vec2(22.0, 11.0), Align2::LEFT_CENTER, label, sans(14.0), look.ink3);
-            let (mut x, mut y) = (142.0, 0.0);
-            for t in &tags {
-                let tw = (wide(ui.painter(), t, mono(12.25)) + 14.0).min(w - 142.0);
-                if x + tw > w {
-                    (x, y) = (142.0, y + 27.0);
-                }
-                let q = Rect::from_min_size(top + vec2(x, y), vec2(tw, 21.0));
-                ui.painter().rect_filled(q, 6.0, look.wash);
-                cut(ui.painter(), q.left_center() + vec2(7.0, 0.0), t, mono(12.25), look.ink2, tw - 13.0);
-                x += tw + 6.0;
-            }
-            ui.allocate_space(vec2(w, y + 29.0));
-        }
-        if p.extensions > 0 {
-            let (_, r) = ui.allocate_space(vec2(w, 30.0));
-            art::icon(ui.painter(), "puzzle", r.left_center() + vec2(7.0, 4.0), 14.0, look.ink3);
-            ui.painter().text(r.left_center() + vec2(22.0, 4.0), Align2::LEFT_CENTER, "Extension", sans(14.0), look.ink3);
-            cut(ui.painter(), r.left_center() + vec2(142.0, 4.0), "Runs inside omp, and can add commands, tools and status.", sans(14.0), look.ink2, w - 142.0);
-        }
+        let mut parts = p.parts.clone();
+        parts["extensions"] = p.extensions.into();
+        adds(ui, kit, &parts, w);
         if !p.features.is_empty() {
             ui.add_space(20.0);
             title3(ui, look, "Features", w);
@@ -631,20 +811,16 @@ impl Plugs {
     #[allow(clippy::too_many_arguments)]
     fn sources(&mut self, ui: &mut Ui, kit: &mut Kit, d: &Desk, cwd: &Value, all: &Value, busy: &str, w: f32) {
         let look = kit.look;
-        words(ui, kit, say("Package, GitHub repository or folder", sans(14.0), 21.0, look.ink2, w), 0.0);
+        words(ui, kit, say("Install from anywhere", sans(14.0), 21.0, look.ink2, w), 0.0);
         ui.add_space(8.0);
         let (_, r) = ui.allocate_space(vec2(w.min(560.0), 40.0));
-        typed(ui, kit, r, Id::unique("source"), &mut self.source, r"@scope/name, github:user/repo or C:\path", false, false);
+        let typing = typed(ui, kit, r, Id::unique("source"), &mut self.source, "A link, a name, a folder, or a line from a README", false, false);
         ui.add_space(12.0);
         let (_, r) = ui.allocate_space(vec2(w, 36.0));
         let what = self.source.trim().to_string();
-        let a = pill(ui, kit, r.min, if busy == "new" { "Adding…" } else { "Install plugin" }, true, false);
-        if a.clicked() && !what.is_empty() {
-            self.run(kit, cwd, "new", vec!["install".into(), what.clone()], "Installed", |g| g.done = true);
-        }
-        if pill(ui, kit, pos2(a.rect.max.x + 6.0, r.min.y), "Add as marketplace", false, false).clicked() && !what.is_empty() {
-            self.run(kit, cwd, "new", vec!["marketplace".into(), "add".into(), what], "Marketplace added", |_| {});
-            self.source.clear();
+        let go = pill(ui, kit, r.min, "Install", !what.is_empty(), false).clicked() || (typing.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+        if go && !what.is_empty() {
+            self.open = what;
         }
         ui.add_space(36.0);
         title3(ui, look, "Marketplaces", w);
@@ -665,6 +841,18 @@ impl Plugs {
             x -= wide(ui.painter(), "Refresh", mid(14.0)) + 38.0;
             if ui.push_id(name, |ui| pill(ui, kit, pos2(x, r.center().y - 18.0), if busy == name { "…" } else { "Refresh" }, false, false)).inner.clicked() {
                 self.run(kit, cwd, name, args("update"), "List refreshed", |_| {});
+            }
+            x -= wide(ui.painter(), "Browse", mid(14.0)) + 38.0;
+            let look_in = ui.push_id(name, |ui| pill(ui, kit, pos2(x, r.center().y - 18.0), "Browse", false, false)).inner;
+            let row = Rect::from_min_max(r.min - vec2(12.0, 0.0), pos2(x - 6.0, r.max.y));
+            let hit = press(ui, row, ("market", name), &format!("Browse {name}"));
+            if hit.hovered() {
+                ui.painter().rect_filled(row, 14.0, look.wash);
+                art::icon(ui.painter(), "globe", r.left_center() + vec2(8.0, 0.0), 16.0, look.fg);
+            }
+            if hit.clicked() || look_in.clicked() {
+                (self.from, kit.kept.shelf) = (format!("@{name}"), "browse");
+                self.find.clear();
             }
             cut(ui.painter(), r.left_center() + vec2(32.0, -10.0), name, mid(14.0), look.fg, x - r.min.x - 44.0);
             let at = crate::side::when(s(m, "updated"));
@@ -820,6 +1008,7 @@ impl Plugs {
         let (h, known, doing, cwd) = (kit.hand.clone(), kit.kept.known.clone(), self.doing.clone(), cwd.clone());
         kit.hand.run(async move {
             let r = omp(&h, "skill", &cwd, &args).await;
+            let later = if r.is_ok() { renew(&h).await } else { "" };
             // omp wants a yes before it takes a skill that brings programs along.
             let asks = r.as_ref().is_err_and(|e| !sure && (e.contains("--yes") || e.to_lowercase().contains("script")));
             {
@@ -829,7 +1018,7 @@ impl Plugs {
                 g.shut = r.is_ok();
             }
             known.lock().unwrap().iter_mut().filter(|k| k.0.starts_with("skills ")).for_each(|k| k.1.stale());
-            h.with(|d| if r.is_ok() { d.toast(said, Level::Info) });
+            h.with(|d| if r.is_ok() { d.toast(format!("{said}{}{later}", if later.is_empty() { "" } else { "." }), Level::Info) });
             if asks { Ok(()) } else { r.map(drop) }
         });
     }

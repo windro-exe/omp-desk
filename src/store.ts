@@ -716,6 +716,22 @@ export async function restart(id: string) {
 	await openSession(state.sessions.find(s => s.path === path) ?? { path, cwd })
 	await ensure(state.current)
 }
+/** omp reads plugins as it starts. The session on show is back at once, others when they are used. Says what is still to come. */
+export async function renew() {
+	const id = state.current
+	const ran = !!state.views[id]?.tab
+	const left = await ask<number>('renew')
+	// The word that it closed may come a moment later.
+	const back = async () => {
+		for (let i = 0; ran && i < 40; i++) {
+			if (!state.views[id]) return
+			if (!state.views[id].tab) return ensure(id)
+			await new Promise(r => setTimeout(r, 50))
+		}
+	}
+	act(back())
+	return left ? '. Sessions at work or in a mode get it when they are done.' : ''
+}
 /** Moves a session to omp's own terminal window, with a command waiting in its box. */
 export async function handOver(id: string, type = '') {
 	const { path, cwd } = state.views[id]

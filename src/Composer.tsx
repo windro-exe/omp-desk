@@ -2,6 +2,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { added } from './addons'
 import { asText, atMarks, Attach, Attached, Chips, filesIn, onDropped, readImages, type Extra } from './Attach'
+import { looksAt } from './views'
 import { AddedRows, AgentChoice, ModeRow, openTyped, PreciseRow, VibeRow } from './Commands'
 import { Models } from './Models'
 import { Limits } from './Overlays'
@@ -295,7 +296,9 @@ export function Composer(p: { v: View }) {
 	const canSend = () => !!text().trim() || extras().length > 0
 	const send = (how?: 'steer' | 'followUp') => {
 		if (!canSend()) return
-		if (!images().length && !extras().length && openTyped(p.v, text().trim())) return write(''), setSug([]), setGhost('')
+		const line = text().trim()
+		// The box is emptied first: a page that opens takes it away, and what it held would stay as a draft.
+		if (!images().length && !extras().length && looksAt(line)) return write(''), setSug([]), setGhost(''), openTyped(p.v, line)
 		const all = settle(text().trim(), images())
 		// A shell command cannot take attachments, so they stay for the next message.
 		const [t, i, x] = shell() ? [unmarked(all[0]), [], []] : [...all, extras()]

@@ -25,18 +25,8 @@ fn from() -> String {
     }
     FROM.into()
 }
-/// The system brings a program that fetches; it knows the system's certificates and proxies.
 pub fn curl() -> Command {
-    #[cfg(windows)]
-    let mut c = Command::new(std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\curl.exe"));
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
-    #[cfg(not(windows))]
-    let mut c = Command::new("curl");
-    let web = if from().starts_with("https:") { "=https" } else { "=http" };
-    // No settings of the user's own, which could turn the checks off.
-    c.args(["-q", "-fsSL", "--proto", web, "--proto-redir", web, "--connect-timeout", "15", "-A", "omp-desk"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    c
+    crate::shop::curl(if from().starts_with("https:") { "=https" } else { "=http" })
 }
 fn no_curl(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound { "This needs the program curl, which is not installed here.".into() } else { e.to_string() }

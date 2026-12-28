@@ -1,19 +1,22 @@
 // omp's plugins: what is installed and what it adds, its switches and settings, and where to get more.
-import { createMemo, createResource, createSignal, For, Match, Show, Switch as Pick } from 'solid-js'
+import { createEffect, createMemo, createResource, createSignal, For, Match, on, onCleanup, Show, Switch as Pick } from 'solid-js'
 import { addedBy, setAdded } from './addons'
 import { Island, Lettering } from './line'
-import { setOverlay, setShelf, shelf } from './panel'
+import { setShelf, shelf } from './panel'
 import { Choice, stand } from './parts'
 import { Skills } from './Skills'
 import { reveal } from './Names'
-import { act, ask, isDesktop, restart, short, state, toast, view, wide } from './store'
-import { ago, Dialog, Icon, IconButton, Long, Menu, rank, strip, Switch } from './ui'
+import { act, ask, isDesktop, renew, short, state, toast, view, wide } from './store'
+import { ago, compact, Copy, Dialog, Icon, IconButton, Long, Menu, rank, strip, Switch } from './ui'
 
-type Parts = { skills: string[]; commands: string[]; agents: string[]; servers: string[]; about?: string; desk?: any }
+type Parts = { skills: string[]; commands: string[]; agents: string[]; servers: string[]; about?: string; desk?: any; hooks?: boolean; extensions?: number; plugins?: string[] }
 type Plugin = {
 	id: string; name: string; from: string; version: string; text?: string; on: boolean; path: string; parts: Parts; extensions: number; scope?: string
 	features: Record<string, { description?: string; default?: boolean }>; picked: string[]; settings: boolean
 }
+/** Something the open sites have, not installed yet. */
+type Hit = { id: string; kind: 'omp' | 'pi' | 'market'; name: string; text?: string; count?: number }
+type About = { name: string; from: string; text?: string; version?: string; by?: string; license?: string; url?: string; stars?: number; weekly?: number; updated?: string; made?: { for: string; extensions: number }; parts?: Parts; missed?: string; args: string[]; line: string; market?: string; plugins?: string[] }
 type Offer = { id: string; name: string; source: string; description?: string; category?: string; homepage?: string }
 
 const cwd = () => view()?.cwd
@@ -95,47 +98,72 @@ export function Plugins() {
 	const [q, setQ] = createSignal('')
 	const [open, setOpen] = createSignal('')
 	const [busy, setBusy] = createSignal('')
-	const [changed, setChanged] = createSignal(false)
+	const [from, setFrom] = createSignal('') // the part of the store that is open on its own: `own`, `omp`, `pi`, `market`, or `@` and a marketplace
+	const [many, setMany] = createSignal(60)
+	const [asked, setAsked] = createSignal('')
+	// The open sites are asked once the typing pauses.
+	createEffect(on(q, q => {
+		const t = setTimeout(() => setAsked(q.trim()), q ? 500 : 0)
+		onCleanup(() => clearTimeout(t))
+	}))
+	createEffect(on([q, from], () => setMany(60)))
 	const [removing, setRemoving] = createSignal('')
 	const [checks, setChecks] = createSignal<any[]>()
 	const [data, { refetch }] = createResource(() => ask('plugins', { cwd: cwd() }).then(raw => (setAdded(addedBy(raw)), raw)))
 	const all = createMemo(() => (data.error || !data.latest ? [] : installedPlugins(data.latest)))
 	const shown = createMemo(() => rank(all(), q(), p => `${p.name} ${p.id} ${p.text ?? ''}`))
 	const offers = createMemo<Offer[]>(() => (data.error ? [] : (data.latest?.sources ?? []).flatMap((s: any) => s.plugins.map((p: any) => ({ ...p, id: `${p.name}@${s.name}`, source: s.name })))))
-	const found = createMemo(() => rank(offers(), q(), p => `${p.name} ${p.category ?? ''} ${p.description ?? ''}`))
-	const have = (id: string) => all().some(p => p.id === id)
+	const market = () => (from()[0] === '@' ? from().slice(1) : undefined)
+	const source = (name?: string) => data.latest?.sources.find((s: any) => s.name === name)
+	const [shop] = createResource(() => tab() === 'browse' && !market() && { q: asked() }, a => ask<{ hits: Hit[]; missed: string[] }>('shop', a))
+	const hits = () => (shop.error ? [] : (shop.latest?.hits ?? []))
+	const found = createMemo(() => rank(offers().filter(o => !market() || o.source === market()), q(), p => `${p.name} ${p.category ?? ''} ${p.description ?? ''}`))
+	const have = (id: string) => all().some(p => p.id === id || `npm:${p.id}` === id)
+	const added = (id: string) => id.startsWith('github:') && (data.latest?.sources ?? []).some((s: any) => s.from.replace(/\.git$/, '').toLowerCase().endsWith(id.slice(7).toLowerCase()))
+	const shelves = createMemo(() => {
+		const own = found().map(p => ({ id: p.id, name: p.name, text: p.description, note: have(p.id) ? 'Installed' : market() ? p.category : p.source }))
+		const open = (kind: string) => hits().filter(h => h.kind === kind).map(h => ({ id: h.id, name: h.name, text: h.text, note: have(h.id) ? 'Installed' : added(h.id) ? 'Added' : `${compact(h.count ?? 0)} ${kind === 'market' ? 'stars' : 'a week'}` }))
+		return [{ kind: 'own', title: 'Your marketplaces', cards: own }, ...(market() ? [] : [{ kind: 'omp', title: 'Made for omp', cards: open('omp') }, { kind: 'pi', title: 'Made for Pi', cards: open('pi') }, { kind: 'market', title: 'More marketplaces', cards: open('market') }])]
+			.filter(s => s.cards.length && (!from() || market() || from() === s.kind))
+	})
 
 	/** One change at a time: omp keeps all of this in shared files. */
 	const run = async (id: string, args: string[], done?: string) => {
 		if (busy()) return
 		setBusy(id)
-		const ok = await act(omp(...args).then(() => true))
+		let later = ''
+		const ok = await act(omp(...args).then(async () => {
+			if (args[0] !== 'marketplace') later = await renew().catch(() => '')
+			return true
+		}))
 		await refetch()
 		setBusy('')
 		if (!ok) return
-		if (args[0] !== 'marketplace') setChanged(true)
-		if (done) toast(done, 'info')
+		if (done || later) toast(`${done ?? 'Changed'}${later}`, 'info')
 		return true
 	}
-	const add = async (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
-		e.preventDefault()
-		const form = e.currentTarget
-		const what = String(new FormData(form).get('source')).trim()
-		const market = (e.submitter as HTMLButtonElement).value === 'market'
-		if (what && (await run('new', market ? ['marketplace', 'add', what] : ['install', what], market ? 'Marketplace added' : 'Installed'))) {
-			form.reset()
-			if (!market) setTab('installed')
-		}
+	const [typed, setTyped] = createSignal('')
+	const look = (name: string) => (setFrom(`@${name}`), setQ(''), setTab('browse'), setOpen(''))
+	const install = async (a: About) => {
+		const market = a.args[0] === 'marketplace'
+		if (!(market && source(a.market)) && !(await run(open(), a.args, `${a.market ?? a.name} is ${market ? 'added' : 'installed'}`))) return
+		setTyped('')
+		setOpen('')
+		if (market) a.market ? look(a.market) : (setFrom('own'), setTab('browse'))
+		else if (tab() === 'sources') setTab('installed')
 	}
-	const Adds = (p: { of: Plugin }) => {
-		const rows = (): [string, string, string[]][] => [['book-open', 'Skills', p.of.parts.skills], ['command', 'Commands', p.of.parts.commands.map(c => `/${c}`)], ['bot', 'Agents', p.of.parts.agents], ['plug', 'MCP servers', p.of.parts.servers], ['panel-left', 'In this app', ['switches', 'buttons', 'panels'].flatMap(k => (p.of.parts.desk?.[k] ?? []).map((x: any) => String(x?.name ?? '')))]]
+	const Adds = (p: { of: Partial<Parts> }) => {
+		const rows = (): [string, string, string[]][] => [['book-open', 'Skills', p.of.skills ?? []], ['command', 'Commands', (p.of.commands ?? []).map(c => `/${c}`)], ['bot', 'Agents', p.of.agents ?? []], ['plug', 'MCP servers', p.of.servers ?? []], ['panel-left', 'In this app', ['switches', 'buttons', 'panels'].flatMap(k => (p.of.desk?.[k] ?? []).map((x: any) => String(x?.name ?? '')))], ['puzzle', 'Plugins', p.of.plugins ?? []]]
 		return (
 			<dl class="adds">
 				<For each={rows().filter(r => r[2].length)}>
 					{([icon, label, list]) => (
 						<div>
 							<dt><Icon name={icon} size={14} /> {label}</dt>
-							<dd><For each={list}>{x => <span class="tag">{x}</span>}</For></dd>
+							<dd>
+								<For each={list.slice(0, 40)}>{x => <span class="tag">{x}</span>}</For>
+								<Show when={list.length > 40}><span class="tag">{list.length - 40} more</span></Show>
+							</dd>
 						</div>
 					)}
 				</For>
@@ -143,6 +171,12 @@ export function Plugins() {
 					<div>
 						<dt><Icon name="puzzle" size={14} /> Extension</dt>
 						<dd>Runs inside omp, and can add commands, tools and status.</dd>
+					</div>
+				</Show>
+				<Show when={p.of.hooks}>
+					<div>
+						<dt><Icon name="zap" size={14} /> Hooks</dt>
+						<dd>Runs its own commands at certain moments.</dd>
 					</div>
 				</Show>
 			</dl>
@@ -159,28 +193,22 @@ export function Plugins() {
 			</button>
 		</li>
 	)
-	const mine = () => all().find(p => p.id === open())
-	const offer = () => offers().find(p => p.id === open())
+	const mine = () => all().find(p => p.id === open() || `npm:${p.id}` === open())
+	const card = () => shelves().flatMap(s => s.cards).find(c => c.id === open()) ?? { name: open(), text: '' }
+	const [about] = createResource(() => (data.latest && open() && !mine() ? open() : undefined), what => ask<About>('shop-about', { what }))
+	const told = () => (about.error || about.loading ? undefined : about())
 	return (
 		<section class="page plugins" aria-label="Plugins">
 			<header class="page-head">
 				<Lettering as="h1" text="plugins" size={wide() ? 42 : 36} draw />
-				<Choice label="Show" value={tab()} options={[['installed', `Installed ${all().length || ''}`], ['browse', 'Browse'], ['skills', 'Skills'], ['sources', wide() ? 'Add your own' : 'Add']]} onChange={t => (setTab(t), setQ(''))} />
+				<Choice label="Show" value={tab()} options={[['installed', `Installed ${all().length || ''}`], ['browse', 'Browse'], ['skills', 'Skills'], ['sources', wide() ? 'Add your own' : 'Add']]} onChange={t => (setTab(t), setQ(''), setFrom(''))} />
 				<Show when={tab() !== 'sources'} fallback={<span class="find" />}>
 					<label class="find big">
 						<Icon name="search" size={17} />
-						<input type="search" placeholder={tab() === 'browse' ? `Search ${offers().length} plugins` : tab() === 'skills' ? 'Search skills' : 'Search installed'} aria-label="Search plugins" value={q()} onInput={e => setQ(e.currentTarget.value)} />
+						<input type="search" placeholder={tab() === 'browse' ? `Search ${market() ?? 'every plugin'}` : tab() === 'skills' ? 'Search skills' : 'Search installed'} aria-label="Search plugins" value={q()} onInput={e => setQ(e.currentTarget.value)} />
 					</label>
 				</Show>
 			</header>
-			<Show when={changed()}>
-				<p class="restart">
-					<span>Sessions already open keep the old plugins.</span>
-					<Show when={view()?.tab}>
-						<button type="button" class="button small" disabled={!!view()!.st?.isStreaming || !!busy()} onClick={() => act(restart(view()!.id).then(() => setOverlay('')))}>Restart this session</button>
-					</Show>
-				</p>
-			</Show>
 			<div class="plugin-body" ref={stand(() => ({ quiet: 0.96, radius: 40 }))}>
 				<Pick>
 					<Match when={tab() === 'skills'}><Skills q={q()} /></Match>
@@ -188,7 +216,7 @@ export function Plugins() {
 					<Match when={!data.latest}><p class="empty">Reading your plugins…</p></Match>
 					<Match when={tab() === 'installed'}>
 						<ul class="emblems">
-							<For each={shown().map(p => p.id)} fallback={<li class="empty">{q() ? 'No plugin matches.' : 'Nothing installed yet. Browse has the marketplaces you added.'}</li>}>
+							<For each={shown().map(p => p.id)} fallback={<li class="empty">{q() ? 'No plugin matches.' : 'Nothing installed yet. Browse has plenty to choose from.'}</li>}>
 								{id => {
 									const p = () => all().find(x => x.id === id)
 									return <Show when={p()}>{p => <Card id={id} name={p().name} text={p().text ?? p().id} on={p().on} note={p().on ? undefined : 'Off'} />}</Show>
@@ -197,22 +225,58 @@ export function Plugins() {
 						</ul>
 					</Match>
 					<Match when={tab() === 'browse'}>
-						<ul class="emblems">
-							<For each={found().slice(0, 60)} fallback={<li class="empty">{offers().length ? 'No plugin matches.' : 'No marketplace added yet. Add one under “Add your own”.'}</li>}>
-								{p => <Card id={p.id} name={p.name} text={p.description} on={have(p.id)} note={have(p.id) ? 'Installed' : undefined} />}
-							</For>
-						</ul>
-						<Show when={found().length > 60}><p class="empty">{found().length - 60} more. Search to narrow the list.</p></Show>
+						<Show when={from()}>
+							<div class="shop-head">
+								<button type="button" class="link" onClick={() => setFrom('')}><Icon name="chevron-right" size={14} class="back" /> All</button>
+								<h2>{market() ?? shelves()[0]?.title}</h2>
+								<Show when={source(market())}>
+									{s => (
+										<>
+											<small>{s().plugins.length} plugins, {short(s().from)}</small>
+											<button type="button" class="button small" disabled={!!busy()} onClick={() => run(s().name, ['marketplace', 'update', s().name], 'List refreshed')}>{busy() === s().name ? '…' : 'Refresh'}</button>
+										</>
+									)}
+								</Show>
+							</div>
+						</Show>
+						<For each={shelves().map(s => s.kind)}>
+							{kind => {
+								const s = () => shelves().find(s => s.kind === kind)
+								const few = () => (from() ? many() : wide() ? 8 : 4)
+								return (
+									<Show when={s()}>
+										{s => (
+											<section class="shop">
+												<Show when={!from()}>
+													<h2>
+														{s().title}
+														<Show when={s().cards.length > few()}><button type="button" class="link" onClick={() => setFrom(kind)}>See all {s().cards.length}</button></Show>
+													</h2>
+												</Show>
+												<ul class="emblems"><For each={s().cards.slice(0, few())}>{c => <Card {...c} on />}</For></ul>
+												<Show when={from() && s().cards.length > few()}><button type="button" class="button small" onClick={() => setMany(many() + 60)}>Show more, {s().cards.length - few()} left</button></Show>
+											</section>
+										)}
+									</Show>
+								)
+							}}
+						</For>
+						<Show when={!market() && from() !== 'own'}>
+							<Show when={!shop.error} fallback={<p class="empty">{shop.error.message}</p>}>
+								<Show when={shop.loading}><p class="empty">Looking on npm and GitHub…</p></Show>
+								<For each={shop.latest?.missed}>{m => <p class="empty">{m}</p>}</For>
+							</Show>
+						</Show>
+						<Show when={!shelves().length && !shop.loading}><p class="empty">No plugin matches.</p></Show>
 					</Match>
 					<Match when={tab() === 'sources'}>
-						<form class="plugin-add" onSubmit={add}>
+						<form class="plugin-add" onSubmit={e => (e.preventDefault(), typed().trim() && setOpen(typed().trim()))}>
 							<label>
-								Package, GitHub repository or folder
-								<input type="text" name="source" autofocus placeholder="@scope/name, github:user/repo or C:\path" autocomplete="off" spellcheck={false} />
+								Install from anywhere
+								<input type="text" value={typed()} onInput={e => setTyped(e.currentTarget.value)} placeholder="A link, a name, a folder, or a line from a README" autocomplete="off" autocapitalize="off" spellcheck={false} />
 							</label>
 							<div class="row-buttons">
-								<button class="button primary" value="plugin" disabled={!!busy()}>{busy() === 'new' ? 'Adding…' : 'Install plugin'}</button>
-								<button class="button" value="market" disabled={!!busy()}>Add as marketplace</button>
+								<button class="button primary" disabled={!!busy() || !typed().trim()}>Install</button>
 							</div>
 						</form>
 						<section>
@@ -222,10 +286,11 @@ export function Plugins() {
 									{(s: any) => (
 										<li class="mode-row" classList={{ wait: busy() === s.name }}>
 											<Icon name="globe" />
-											<div>
+											<button type="button" class="market" onClick={() => look(s.name)}>
 												<b>{s.name}</b>
 												<p class="file-path" title={s.from}>{s.plugins.length} plugins · updated {ago(Date.parse(s.updated))} · {short(s.from)}</p>
-											</div>
+											</button>
+											<button type="button" class="button small" onClick={() => look(s.name)}>Browse</button>
 											<button type="button" class="button small" disabled={!!busy()} onClick={() => run(s.name, ['marketplace', 'update', s.name], 'List refreshed')}>Refresh</button>
 											<button type="button" class="button small danger" classList={{ primary: removing() === s.name }} disabled={!!busy()} onClick={() => (removing() === s.name ? run(s.name, ['marketplace', 'remove', s.name]) : setRemoving(s.name))}>{removing() === s.name ? 'Yes, remove it' : 'Remove'}</button>
 										</li>
@@ -251,20 +316,35 @@ export function Plugins() {
 					</Match>
 				</Pick>
 			</div>
-			<p class="trust">A plugin runs on this computer with your permissions. Install only what you trust.</p>
-			<Show when={mine() ?? offer()}>
-				<Dialog label={(mine() ?? offer())!.name} onClose={() => setOpen('')} class="plugin">
+			<p class="trust">A plugin runs on {isDesktop ? 'this computer' : 'your computer'} with your permissions. Install only what you trust.</p>
+			<Show when={open() && data.latest && tab() !== 'skills'}>
+				<Dialog label={mine()?.name ?? told()?.name ?? card().name} onClose={() => setOpen('')} class="plugin">
 					<header>
-						<Island seed={(mine() ?? offer())!.name} size={wide() ? 104 : 72} mood={busy() === open() ? 'busy' : mine()?.on ? 'done' : 'idle'} />
-						<h2>{(mine() ?? offer())!.name}</h2>
-						<small>{mine() ? [mine()!.version, mine()!.scope === 'project' ? `${mine()!.from}, this project only` : mine()!.from].join(' from ') : [offer()!.category, offer()!.source].filter(Boolean).join(' from ')}</small>
+						<Island seed={mine()?.name ?? told()?.name ?? card().name} size={wide() ? 104 : 72} mood={busy() === open() || about.loading ? 'busy' : mine()?.on ? 'done' : 'idle'} />
+						<h2>{mine()?.name ?? told()?.name ?? card().name}</h2>
+						<small>{mine() ? [mine()!.version, mine()!.scope === 'project' ? `${mine()!.from}, this project only` : mine()!.from].join(' from ') : [told()?.version, told()?.by && `by ${told()!.by}`, told()?.from && `from ${told()!.from}`].filter(Boolean).join(' ')}</small>
 						<IconButton icon="x" label="Close" onClick={() => setOpen('')} />
-						<p>{mine()?.text ?? offer()?.description}</p>
+						<p>{mine()?.text ?? told()?.text ?? card().text}</p>
 					</header>
 					<Show when={mine()} fallback={
-						<footer class="row-buttons">
-							<button type="button" class="button primary" disabled={!!busy()} onClick={() => run(open(), ['install', open()], `${offer()!.name} is installed`)}>{busy() === open() ? 'Installing…' : 'Install'}</button>
-						</footer>
+						<Show when={told()} fallback={<p class="empty">{about.error?.message ?? 'Looking what is in it…'}</p>}>
+							{a => (
+								<>
+									<p class="facts">{[a().stars != null && `${compact(a().stars)} stars`, a().weekly != null && `${compact(a().weekly)} downloads a week`, a().updated && `changed ${ago(Date.parse(a().updated!)).replace('now', 'a moment')} ago`, a().license && a().license !== 'NOASSERTION' && `${a().license} licence`].filter(Boolean).join(' · ')}</p>
+									<Adds of={{ ...a().parts, extensions: a().made?.extensions, plugins: a().plugins }} />
+									<Show when={a().missed}><p class="facts">{a().missed}</p></Show>
+									<Show when={a().made?.for === 'pi'}><p>Made for Pi. omp reads Pi’s plugins too, but some parts may not work.</p></Show>
+									<div class="install-line"><code>{a().line}</code><Copy text={() => a().line} label="Copy the command" /></div>
+									<p class="facts">It runs on {isDesktop ? 'this computer' : 'your computer'} with your permissions. Install only what you trust.</p>
+									<footer class="row-buttons">
+										<button type="button" class="button primary" disabled={!!busy()} onClick={() => install(a())}>
+											{a().args[0] !== 'marketplace' ? (busy() === open() ? 'Installing…' : 'Install') : source(a().market) ? 'Browse its plugins' : busy() === open() ? 'Adding…' : 'Add and browse'}
+										</button>
+										<Show when={a().url}><a class="button" href={a().url} target="_blank" rel="noreferrer">See its source</a></Show>
+									</footer>
+								</>
+							)}
+						</Show>
 					}>
 						{p => (
 							<>
@@ -272,7 +352,7 @@ export function Plugins() {
 									<span>Use this plugin</span>
 									<Switch label={`Use ${p().name}`} on={p().on} onChange={on => run(p().id, [on ? 'enable' : 'disable', p().id, ...(p().scope ? ['--scope', p().scope!] : [])])} />
 								</div>
-								<Adds of={p()} />
+								<Adds of={{ ...p().parts, extensions: p().extensions }} />
 								<Show when={Object.keys(p().features).length}>
 									<section>
 										<h3>Features</h3>

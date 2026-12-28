@@ -19,6 +19,8 @@ mod services;
 mod sessions;
 #[cfg(desktop)]
 mod shell;
+#[cfg(desktop)]
+mod shop;
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
