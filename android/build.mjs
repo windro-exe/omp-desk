@@ -4,6 +4,10 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+// Whoever has this file can sign updates of the app; without it a new version cannot be installed over the old one.
+const here = import.meta.dirname
+const key = join(here, 'omp-desk.jks')
+if (!existsSync(key)) throw new Error(`${key} is missing. Put the owner's key back; installed apps refuse updates signed with another one.`)
 const sdk = resolve(process.argv[2] ?? process.env.ANDROID_HOME ?? '')
 const find = name => {
 	const at = readdirSync(sdk, { recursive: true }).map(String).filter(f => f.split(/[\\/]/).at(-1) === name).sort().at(-1)
@@ -12,7 +16,6 @@ const find = name => {
 }
 const win = process.platform === 'win32' ? '.exe' : ''
 const [aapt, align, jar, d8, signer] = [`aapt2${win}`, `zipalign${win}`, 'android.jar', 'd8.jar', 'apksigner.jar'].map(find)
-const here = import.meta.dirname
 const root = join(here, '..')
 const conf = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
 const code = conf.version.split('.').reduce((n, x) => n * 1000 + +x, 0)
@@ -31,8 +34,5 @@ cpSync(join(root, 'dist'), join(out, 'assets'), { recursive: true })
 // Not with aapt2: on Windows it writes folders inside assets/ with a backslash, and the phone does not find them.
 run('jar', 'uf', 'app.apk', 'classes.dex', 'assets')
 run(align, '-f', '4', 'app.apk', 'aligned.apk')
-// Whoever has this file can sign updates of the app; without it a new version cannot be installed over the old one.
-const key = join(here, 'omp-desk.jks')
-if (!existsSync(key)) run('keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-alias', 'omp', '-keyalg', 'RSA', '-keysize', '3072', '-validity', '10000', '-dname', 'CN=omp desk')
 run('java', '-jar', signer, 'sign', '--ks', key, '--ks-pass', 'pass:android', '--out', join(root, 'omp-desk.apk'), 'aligned.apk')
 rmSync(out, { recursive: true })
