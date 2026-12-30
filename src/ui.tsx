@@ -261,6 +261,11 @@ export function Copy(p: { text: () => string; label?: string }) {
 	}
 	return <IconButton icon={done() ? 'check' : 'copy'} label={done() ? 'Copied' : (p.label ?? 'Copy')} size={14} onClick={copy} />
 }
+/** The phone app's clipboard reader, handed in by the WebView (Shelf.java); a browser has none and keeps its own paste menu. */
+const clipboardShelf = (globalThis as { ompShelf?: { paste?: () => string } }).ompShelf
+export const canPaste = () => !!clipboardShelf?.paste
+export const phonePaste = () => clipboardShelf?.paste?.() ?? ''
+
 export async function copyText(text: string) {
 	if (navigator.clipboard && isSecureContext) return navigator.clipboard.writeText(text)
 	// The phone's browser route is plain HTTP, where the clipboard API is off.

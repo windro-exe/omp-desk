@@ -1,8 +1,12 @@
 package sh.omp.desk;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -106,6 +110,27 @@ class Shelf {
 			return "";
 		} catch (RuntimeException e) {
 			return "!No app on this phone opens it. It is in Downloads.";
+		}
+	}
+
+	/** What was copied last, as text. Empty when there is nothing, or only a picture. */
+	@JavascriptInterface
+	public String paste() {
+		try {
+			if (Build.VERSION.SDK_INT >= 23) {
+				ClipboardManager c = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
+				ClipDescription d = c.getPrimaryClipDescription();
+				ClipData clip = c.getPrimaryClip();
+				if (d == null || clip == null || clip.getItemCount() == 0 || !d.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) return "";
+				CharSequence t = clip.getItemAt(0).coerceToText(app);
+				return t == null ? "" : t.toString();
+			}
+			@SuppressWarnings("deprecation")
+			android.text.ClipboardManager old = (android.text.ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
+			CharSequence t = old.getText();
+			return t == null ? "" : t.toString();
+		} catch (RuntimeException e) {
+			return "";
 		}
 	}
 

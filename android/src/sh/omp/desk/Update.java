@@ -25,7 +25,7 @@ import java.util.zip.ZipInputStream;
  */
 class Update {
 	/** What this app itself can do. A release that asks for more needs the app installed anew. */
-	static final int SHELL = 4;
+	static final int SHELL = 5;
 	static final String FROM = "https://github.com/windro-exe/omp-desk/releases/";
 	private static final Pattern NOTE = Pattern.compile("^\\{\"signed\":\"((?:[^\"\\\\]|\\\\.)*+)\",\"sig\":\"([A-Za-z0-9+/=]+)\"\\}\\s*$");
 

@@ -1582,11 +1582,12 @@ dialog.phone { max-width: 420px; max-height: calc(100dvh - 48px); }
 	.chat-side:empty { display: none; }
 	.timeline { max-width: none; }
 	.user > .actions { position: static; justify-content: flex-end; padding: 0; }
+	/* The sheet is one column: the list keeps its own height and the facts stay on the computer. */
 	.models { grid-template-columns: minmax(0, 1fr); --tall: min(430px, 52vh); }
-	.shelf { flex-direction: row; gap: 2px; height: auto; margin: 0 -20px; padding: 0 14px; overflow: auto hidden; mask: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 24px), transparent); }
-	.models-in { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
-	.models-in .model-list { grid-row: 2; }
-	.models-in .print { grid-template-columns: 92px minmax(0, 1fr); gap: 16px; align-items: center; }
+	.shelf { flex-direction: row; gap: 2px; height: auto; max-height: 40px; margin: 0 -20px; padding: 0 14px; overflow: auto hidden; mask: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 24px), transparent); }
+	.models-in { --tall: min(430px, 52vh); grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 12px; }
+	.models-in .model-list { grid-row: 1; }
+	.models-in .print { display: none; }
 	.print canvas { width: 92px; height: 92px; }
 	.tabs { --pad: 10px; --edge: 14px; }
 	.tabs .halftone { width: 28px; }

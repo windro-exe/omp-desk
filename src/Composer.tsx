@@ -14,7 +14,7 @@ import { numbering } from './listing'
 import { marks, settle, shift, strip as unmarked } from './marks'
 import { prefs, setPref, type Prefs } from './prefs'
 import { act, agentOf, busy, command, deskOf, dictation, editorText, ensure, nameOf, prompt, rpc, set, setDictation, setEditorText, setView, state, toast, DESK, VIBE, vibeOn, wide, type Image, type View } from './store'
-import { compact, Icon, IconButton, mention, money, rank, strip } from './ui'
+import { canPaste, compact, Icon, IconButton, mention, money, phonePaste, rank, strip } from './ui'
 import { keepUp, lookUp, planFor, polling, reports, span, spent } from './usage'
 import { press, vim, type Vim } from './vim'
 import { rippleFrom } from './world'
@@ -274,7 +274,7 @@ export function Composer(p: { v: View }) {
 		clearTimeout(guess)
 		if (!prefs.predict || !p.v.tab || !p.v.st?.sessionId || !area.value.trim() || area.selectionStart !== area.value.length || area.value[0] === '/') return
 		const typed = area.value
-		guess = window.setTimeout(() => rpc(id, 'predict_word', { text: typed, cursor: typed.length }).then(r => area.value === typed && setGhost(r.suffix ?? ''), () => {}), 90)
+		guess = window.setTimeout(() => rpc(id, 'predict_word', { text: typed, cursor: typed.length }).then(r => area.value === typed && setGhost(r.suffix ?? ''), () => { }), 90)
 	}
 	onCleanup(() => clearTimeout(guess))
 
@@ -353,7 +353,7 @@ export function Composer(p: { v: View }) {
 		if (vimKey(e)) return (e.preventDefault(), e.stopPropagation())
 		if (e.key === 'Tab' && ghost()) {
 			e.preventDefault()
-			rpc(id, 'predict_word_feedback', { text: text(), cursor: text().length, suggestion: ghost(), accepted: true }).catch(() => {})
+			rpc(id, 'predict_word_feedback', { text: text(), cursor: text().length, suggestion: ghost(), accepted: true }).catch(() => { })
 			write(text() + ghost())
 			return predict()
 		}
@@ -472,6 +472,9 @@ export function Composer(p: { v: View }) {
 				<div class="composer-row">
 					<input ref={picker} type="file" accept="image/*" multiple hidden onChange={e => (act(addFiles([...(e.currentTarget.files ?? [])])), (e.currentTarget.value = ''))} />
 					<IconButton icon="paperclip" label="Attach a file, folder, image or link" tip="up" active={tab() === 'attach'} onClick={() => (set('current', id), setBoxTab(tab() === 'attach' ? undefined : 'attach'))} />
+					<Show when={canPaste()}>
+						<IconButton icon="clipboard-paste" label="Paste" tip="up" onClick={() => { const t = phonePaste(); if (!t) return toast('Nothing to paste. Copy something first.'); const [a, b] = [area.selectionStart, area.selectionEnd]; write(text().slice(0, a) + t + text().slice(b), a + t.length); area.focus() }} />
+					</Show>
 					<IconButton icon="square-slash" label="Commands (/)" tip="up" onClick={() => (ensure(id).then(suggest, e => toast(e.message)), !text() && write('/'), area.focus(), suggest())} />
 					<For each={added().buttons}>{b => <IconButton icon={b.icon} label={`${b.name} (${b.from})`} tip="up" onClick={() => act(prompt(id, b.run, []))} />}</For>
 					<Show when={p.v.st?.dictationAvailable}>
