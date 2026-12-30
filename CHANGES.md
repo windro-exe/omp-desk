@@ -2,6 +2,11 @@
 
 The release script puts the list of a version into the update page of both apps.
 
+## 0.7.11 (30 December 2026)
+
+- On the phone the model sheet stays inside the screen: the list scrolls in its own box, and the model's facts are no longer shown there.
+- On the phone a paste button beside the attach button puts what you copied into the message box. The app itself is installed anew once for this, so Android asks you to install it.
+
 ## 0.7.10 (28 December 2026)
 
 - When omp's update to its todo list does not go through, the chat says so quietly in grey, "list not changed", and no longer shows it as a failure. Open it to read the full message.
